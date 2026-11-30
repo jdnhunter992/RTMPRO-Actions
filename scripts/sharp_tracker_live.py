@@ -1,0 +1,971 @@
+"""Live Juice Reel page collector for the Sharp Tracker dataset.
+
+Only the publicly rendered full-game moneyline, spread, and total analysis
+pages are requested. No browser, login, private account data, or bypass logic is
+used. The collector stops immediately on 401/403/429 or a challenge page.
+"""
+from __future__ import annotations
+
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
+import json
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlparse
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+BASE_URL = "https://www.juicereel.com"
+RTM_INDEX_URL = "https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/propline-game-odds-data/game-odds/{sport}/index.json"
+LEAGUES = {"nfl": "nfl", "cfb": "ncaaf", "ncaab": "ncaab", "nhl": "nhl", "mlb": "mlb", "wnba": "wnba", "nba": "nba"}
+MARKET_ALIASES = {
+    "moneyline": "moneyline", "money-line": "moneyline", "h2h": "moneyline",
+    "spread": "spread", "point-spread": "spread", "puck-line": "spread", "spreads": "spread",
+    "total": "total", "totals": "total", "over-under": "total",
+    "total-points": "total", "total-goals": "total",
+}
+
+# Mascot suffixes are stripped only as an additional exact alias. They are not
+# used for fuzzy or prefix-based matching.
+MASCOT_SUFFIXES = tuple(sorted({
+    "Aggies", "Antelopes", "Aztecs", "Badgers", "Bearcats", "Bears", "Beavers", "Bison",
+    "Black Bears", "Blue Devils", "Blue Hens", "Blue Hose", "Blue Raiders", "Blazers", "Bobcats",
+    "Boilermakers", "Broncos", "Bruins", "Bulls", "Buccaneers", "Cardinal", "Cardinals",
+    "Catamounts", "Cavaliers", "Chanticleers", "Chippewas", "Colonels", "Commodores", "Cougars",
+    "Cowboys", "Crimson Tide", "Cyclones", "Delta Devils", "Demons", "Demon Deacons", "Dukes",
+    "Ducks", "Eagles", "Explorers", "Falcons", "Flames", "Flyers", "Fighting Camels",
+    "Fighting Illini", "Fighting Irish", "Gamecocks", "Gators", "Gaels", "Golden Bears",
+    "Golden Eagles", "Golden Flashes", "Golden Gophers", "Golden Hurricane", "Golden Lions",
+    "Governors", "Green Wave", "Hawkeyes", "Hokies", "Hoosiers", "Horned Frogs", "Hurricanes",
+    "Huskies", "Jaguars", "Jayhawks", "Keydets", "Knights", "Leathernecks", "Lions", "Lobos",
+    "Longhorns", "Lumberjacks", "Mean Green", "Midshipmen", "Miners", "Minutemen", "Monarchs",
+    "Mountaineers", "Musketeers", "Mustangs", "Nittany Lions", "Orange", "Owls", "Panthers",
+    "Penguins", "Phoenix", "Pirates", "Ragin Cajuns", "Rainbow Warriors", "Rams", "Razorbacks",
+    "Rebels", "Red Raiders", "RedHawks", "Red Wolves", "Roadrunners", "Rockets", "Salukis",
+    "Scarlet Knights", "Seahawks", "Seminoles", "Sharks", "Sooners", "Spartans", "Sun Devils",
+    "Tar Heels", "Terrapins", "Thundering Herd", "Tigers", "Tribe", "Trojans", "Utes", "Vaqueros",
+    "Vikings", "Volunteers", "Warhawks", "Wildcats", "Wolf Pack", "Wolfpack", "Wolverines",
+    "Yellow Jackets", "Zips", "Red Storm", "Golden Rams", "Pride", "Hoyas", "Mocs", "49ers",
+}))
+TEAM_ALIASES = {
+    "app state": ("appalachian state",), "appalachian state": ("app state",),
+    "central florida": ("ucf",), "ucf": ("central florida",),
+    "ole miss": ("mississippi",), "mississippi": ("ole miss",),
+    "uconn": ("connecticut",), "connecticut": ("uconn",),
+    "cal": ("california",), "california": ("cal",),
+    "nc state": ("north carolina state",), "north carolina state": ("nc state",),
+    "miami ohio": ("miami oh",), "miami oh": ("miami ohio",),
+    "texas am corpus christi": ("texas am cc", "amcc"),
+    "texas am cc": ("texas am corpus christi", "amcc"),
+    "illinois chicago": ("uic",), "uic": ("illinois chicago",),
+    "southern california": ("usc",),
+}
+
+
+class AccessRestricted(RuntimeError):
+    pass
+
+
+class RequestBudgetExceeded(RuntimeError):
+    pass
+
+
+class RequestBudget:
+    def __init__(self, maximum: int):
+        self.maximum = maximum
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def reserve(self) -> None:
+        with self._lock:
+            if self.used >= self.maximum:
+                raise RequestBudgetExceeded(f"request budget reached ({self.maximum})")
+            self.used += 1
+
+
+class PageParser(HTMLParser):
+    """Capture only schedule-card, market-split, and money-table facts."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.anchors: list[dict[str, Any]] = []
+        self.anchor_stack: list[dict[str, Any]] = []
+        self.section_stack: list[str | None] = []
+        self.section_text: dict[str, list[str]] = {}
+        self.section_images: dict[str, dict[str, dict[str, Any]]] = {}
+        self.section_rows: dict[str, list[list[str]]] = {}
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+        self._image_stack: list[tuple[str | None, str | None]] = []
+
+    @property
+    def section(self) -> str | None:
+        return self.section_stack[-1] if self.section_stack else None
+
+    @property
+    def image(self) -> tuple[str | None, str | None]:
+        return self._image_stack[-1] if self._image_stack else (None, None)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {key: value for key, value in attrs}
+        if tag == "section":
+            section_id = a.get("aria-labelledby")
+            self.section_stack.append(section_id)
+            if section_id:
+                self.section_text.setdefault(section_id, [])
+                self.section_images.setdefault(section_id, {})
+                self.section_rows.setdefault(section_id, [])
+        if tag == "a":
+            anchor = {"href": a.get("href"), "data_date": a.get("data-date"), "titles": [], "times": [], "text": []}
+            self.anchor_stack.append(anchor)
+        if self.anchor_stack:
+            if tag == "span" and a.get("title"):
+                self.anchor_stack[-1]["titles"].append(a["title"])
+            if tag == "time" and a.get("datetime"):
+                self.anchor_stack[-1]["times"].append(a["datetime"])
+        if tag == "tr" and self.section == "money-title":
+            self._row = []
+        if tag in ("th", "td") and self._row is not None:
+            self._cell = []
+        if a.get("role") == "img" and a.get("aria-label") and self.section:
+            label = a["aria-label"]
+            self.section_images[self.section].setdefault(label, {"widths": []})
+            self._image_stack.append((self.section, label))
+        elif self.image[1] and tag in ("span", "div") and a.get("style"):
+            match = re.search(r"(?:^|;)\s*width\s*:\s*([0-9.]+)%", a["style"], re.I)
+            if match:
+                sec, label = self.image
+                self.section_images[sec][label]["widths"].append(float(match.group(1)))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("th", "td") and self._cell is not None and self._row is not None:
+            self._row.append(" ".join(self._cell).strip())
+            self._cell = None
+        if tag == "tr" and self._row is not None:
+            if self.section:
+                self.section_rows.setdefault(self.section, []).append(self._row)
+            self._row = None
+        if tag == "a" and self.anchor_stack:
+            self.anchors.append(self.anchor_stack.pop())
+        if tag == "section" and self.section_stack:
+            self.section_stack.pop()
+        if tag in ("div", "span") and self._image_stack:
+            # Closing nested spans/divs must not pop the active role=img until
+            # its actual element closes; tracked by the stack's matching depth.
+            pass
+        if tag == "div" and self._image_stack:
+            # role=img is a div in the observed source markup. Its bar spans are
+            # the only widths captured within that active image.
+            self._image_stack.pop()
+
+    def handle_data(self, data: str) -> None:
+        value = data.strip()
+        if not value:
+            return
+        if self.section:
+            self.section_text.setdefault(self.section, []).append(value)
+        if self.anchor_stack:
+            self.anchor_stack[-1]["text"].append(value)
+        if self._cell is not None:
+            self._cell.append(value)
+        elif self._row is not None:
+            self._row.append(value)
+
+
+def parse_page(html: str) -> PageParser:
+    parser = PageParser()
+    parser.feed(html)
+    parser.close()
+    return parser
+
+
+def normalize_team(value: Any) -> str:
+    text = str(value or "").lower().replace("&", " and ").replace("’", "'")
+    text = re.sub(r"\bsaint\b", "st", text)
+    text = re.sub(r"\bst\.?\b", "st", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return " ".join(text.split())
+
+
+def team_keys(value: Any, aliases: Iterable[Any] = ()) -> set[str]:
+    values = [value, *aliases]
+    keys: set[str] = set()
+    for item in values:
+        name = normalize_team(item)
+        if not name:
+            continue
+        keys.add(name)
+        for suffix in MASCOT_SUFFIXES:
+            suffix_key = normalize_team(suffix)
+            if name.endswith(" " + suffix_key):
+                base = name[: -(len(suffix_key) + 1)].strip()
+                if base:
+                    keys.add(base)
+        keys.update(TEAM_ALIASES.get(name, ()))
+    return keys
+
+
+def aliases_for_app(event: dict, side: str) -> list[Any]:
+    values: list[Any] = []
+    aliases = event.get("team_aliases") or event.get("aliases") or {}
+    if isinstance(aliases, dict):
+        side_values = aliases.get(side) or aliases.get(f"{side}_team") or []
+        values.extend(side_values if isinstance(side_values, list) else [side_values])
+    side_values = event.get(f"{side}_aliases") or []
+    values.extend(side_values if isinstance(side_values, list) else [side_values])
+    abbr = event.get(f"{side}_abbr") or event.get(f"{side}Abbr")
+    if abbr:
+        values.append(abbr)
+    return values
+
+
+def same_teams(app_event: dict, source_event: dict) -> tuple[bool, bool]:
+    app_home = team_keys(app_event.get("home_team") or app_event.get("home"), aliases_for_app(app_event, "home"))
+    app_away = team_keys(app_event.get("away_team") or app_event.get("away"), aliases_for_app(app_event, "away"))
+    source_home = team_keys(source_event.get("home_team"))
+    source_away = team_keys(source_event.get("away_team"))
+    if app_home & source_home and app_away & source_away:
+        return True, False
+    if app_home & source_away and app_away & source_home:
+        return True, True
+    return False, False
+
+
+def get_event_time(event: dict) -> datetime | None:
+    value = event.get("commence_time") or event.get("start_time") or event.get("scheduled_start_utc") or event.get("date")
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def event_sport(event: dict) -> str:
+    value = str(event.get("sport") or event.get("league") or "").lower()
+    if value in LEAGUES:
+        return value
+    return next((sport for sport, league in LEAGUES.items() if value == league), "")
+
+
+def event_key(event: dict) -> str:
+    return str(event.get("event_id") or event.get("id") or "")
+
+
+def app_key(event: dict) -> str:
+    return f"{event_sport(event)}:{event_key(event)}"
+
+
+def event_is_in_window(event: dict, now: datetime, lookahead_days: int) -> bool:
+    status = str(event.get("status") or "").lower()
+    if any(word in status for word in ("final", "complete", "completed", "closed")):
+        return False
+    start = get_event_time(event)
+    if not start:
+        return True
+    if start < now and not any(word in status for word in ("live", "in progress", "in_progress", "in-progress")):
+        return False
+    return start <= now + timedelta(days=lookahead_days)
+
+
+def request_html(url: str, budget: RequestBudget, stop_event: threading.Event,
+                 etag: str | None = None, last_modified: str | None = None) -> tuple[str | None, dict[str, str], int]:
+    headers = {
+        "User-Agent": "SharpTrackerPublisher/1.0 (authorized public market data collection)",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.8",
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    if last_modified:
+        headers["If-Modified-Since"] = last_modified
+    for attempt in range(3):
+        if stop_event.is_set():
+            raise AccessRestricted("collection stopped after a source access restriction")
+        budget.reserve()
+        request = Request(url, headers=headers)
+        try:
+            with urlopen(request, timeout=18) as response:
+                response_headers = {key.lower(): value for key, value in response.headers.items()}
+                html = response.read(3_000_001).decode("utf-8", "replace")
+                if len(html) > 3_000_000:
+                    raise ValueError(f"response exceeded 3 MB: {url}")
+                if looks_restricted(html):
+                    stop_event.set()
+                    raise AccessRestricted(f"source returned an access challenge for {url}")
+                return html, response_headers, response.status
+        except HTTPError as exc:
+            if exc.code == 304:
+                return None, {key.lower(): value for key, value in exc.headers.items()}, 304
+            if exc.code in (401, 403, 429):
+                stop_event.set()
+                raise AccessRestricted(f"source returned HTTP {exc.code} for {url}") from exc
+            if exc.code == 404:
+                return "", {key.lower(): value for key, value in exc.headers.items()}, 404
+            if exc.code >= 500 and attempt < 2:
+                time.sleep(retry_wait(attempt, exc.headers.get("Retry-After")))
+                continue
+            raise RuntimeError(f"HTTP {exc.code} for {url}") from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            if attempt < 2:
+                time.sleep(min(8, 2 ** attempt))
+                continue
+            raise RuntimeError(f"request failed for {url}: {exc}") from exc
+    raise RuntimeError(f"request failed for {url}")
+
+
+def retry_wait(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after:
+        try:
+            return min(120.0, max(0.0, float(retry_after)))
+        except (TypeError, ValueError):
+            try:
+                when = parsedate_to_datetime(retry_after)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                return min(120.0, max(0.0, (when.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return min(60.0, float(2 ** max(0, min(int(attempt), 6))))
+
+
+def looks_restricted(html: str) -> bool:
+    head = html[:50000].lower()
+    return any(term in head for term in ("cf-chl-", "captcha", "verify you are human", "access denied", "automated requests"))
+
+
+def fetch_json(url: str, budget: RequestBudget) -> Any:
+    budget.reserve()
+    request = Request(url, headers={"User-Agent": "SharpTrackerPublisher/1.0", "Accept": "application/json"})
+    with urlopen(request, timeout=18) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def parse_schedule(html: str, league: str) -> list[dict]:
+    parser = parse_page(html)
+    prefix = f"/leagues/{league}/"
+    events: list[dict] = []
+    seen = set()
+    for anchor in parser.anchors:
+        href = anchor.get("href") or ""
+        path = urlparse(href).path
+        if not path.startswith(prefix) or "/team/" in path or "/analysis/" in path:
+            continue
+        route = re.match(rf"^/leagues/{re.escape(league)}/\d{{4}}-\d{{2}}-\d{{2}}/.+", path)
+        if not route or path in seen:
+            continue
+        titles = list(dict.fromkeys(t.strip() for t in anchor.get("titles", []) if t and t.strip()))
+        if len(titles) < 2:
+            continue
+        start = next(iter(anchor.get("times", [])), None)
+        source_url = urljoin(BASE_URL, href)
+        if urlparse(source_url).hostname != "www.juicereel.com":
+            continue
+        events.append({
+            "event_id": path,
+            "source_event_id": path,
+            "sport": next((sport for sport, value in LEAGUES.items() if value == league), ""),
+            "league": league,
+            "home_team": titles[0],
+            "away_team": titles[1],
+            "commence_time": start,
+            "source_url": source_url,
+        })
+        seen.add(path)
+    return events
+
+
+def parse_market_links(html: str, event_url: str) -> dict[str, str]:
+    parser = parse_page(html)
+    result: dict[str, str] = {}
+    for anchor in parser.anchors:
+        href = anchor.get("href") or ""
+        match = re.search(r"/analysis/([^/?#]+)", urlparse(href).path)
+        if not match:
+            continue
+        market = MARKET_ALIASES.get(match.group(1).lower())
+        source_url = urljoin(event_url, href)
+        if market and market not in result and urlparse(source_url).hostname == "www.juicereel.com":
+            result[market] = source_url
+    return result
+
+
+def _number(value: str) -> float | None:
+    try:
+        return float(value.replace(",", "").replace("$", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_pair(label: str, widths: list[float]) -> dict[str, float]:
+    match = re.search(r":\s*(.*?)\s+([0-9]+(?:\.[0-9]+)?)%\s*,\s*(.*?)\s+([0-9]+(?:\.[0-9]+)?)%\s*$", label)
+    if not match:
+        return {}
+    first = widths[0] if len(widths) > 0 else _number(match.group(2))
+    second = widths[1] if len(widths) > 1 else _number(match.group(4))
+    if first is None or second is None:
+        return {}
+    return {match.group(1).strip(): first, match.group(3).strip(): second}
+
+
+def selection_key(label: str, first_team: str, second_team: str, market: str) -> str | None:
+    value = normalize_team(label)
+    if market == "total":
+        if value in ("over", "o"):
+            return "over"
+        if value in ("under", "u"):
+            return "under"
+        return None
+    if team_keys(first_team) & team_keys(label):
+        return "home"
+    if team_keys(second_team) & team_keys(label):
+        return "away"
+    return None
+
+
+def parse_market_page(html: str, market: str, first_team: str, second_team: str,
+                      source_url: str, fetched_at: str, etag: str | None = None,
+                      last_modified: str | None = None) -> dict:
+    parser = parse_page(html)
+    if "splits-title" not in parser.section_text:
+        return {"status": "parse_error", "source_url": source_url, "fetched_at": fetched_at}
+    images = {**parser.section_images.get("splits-title", {}), **parser.section_images.get("sharpmush-title", {})}
+    texts = {name: " ".join(values) for name, values in parser.section_text.items()}
+    pairs: dict[str, dict[str, float]] = {}
+    for label, data in images.items():
+        if label.startswith(("Share of bets:", "Share of money:", "Best-ranked group:", "Worst-ranked group:")):
+            pairs[label.split(":", 1)[0]] = parse_pair(label, data.get("widths", []))
+
+    sides = ("over", "under") if market == "total" else ("home", "away")
+    fields: dict[str, dict[str, float | None]] = {side: {"sharp_pct": None, "mush_pct": None, "public_bet_pct": None, "money_pct": None, "money_risked": None} for side in sides}
+    display_names = {"home": first_team, "away": second_team, "over": "Over", "under": "Under"}
+    for pair_type, target in (("Share of bets", "public_bet_pct"), ("Share of money", "money_pct"), ("Best-ranked group", "sharp_pct"), ("Worst-ranked group", "mush_pct")):
+        for label, value in pairs.get(pair_type, {}).items():
+            side = selection_key(label, first_team, second_team, market)
+            if side in fields:
+                fields[side][target] = value
+
+    total_bets = None
+    match = re.search(r"([0-9][0-9,]*)\s+tracked bets on\b", texts.get("splits-title", ""), re.I)
+    if match:
+        total_bets = int(match.group(1).replace(",", ""))
+    counts: dict[str, int | None] = {"sharp": None, "mush": None}
+    for group, key in (("Best-ranked group", "sharp"), ("Worst-ranked group", "mush")):
+        match = re.search(rf"{re.escape(group)}\s*[·•]\s*([0-9][0-9,]*)\s+bets", texts.get("sharpmush-title", ""), re.I)
+        if match:
+            counts[key] = int(match.group(1).replace(",", ""))
+
+    total_money = None
+    match = re.search(r"On this market:\s*\$\s*([0-9][0-9,]*(?:\.\d+)?)", texts.get("money-title", ""), re.I)
+    if match:
+        total_money = _number(match.group(1))
+    rows = parser.section_rows.get("money-title", [])
+    for row in rows:
+        if len(row) < 2 or normalize_team(row[0]) in ("side", ""):
+            continue
+        side = selection_key(row[0], first_team, second_team, market)
+        if side in fields:
+            fields[side]["money_risked"] = _number(row[1])
+            if len(row) > 2:
+                # Total bets are market-level; selection-specific counts are not
+                # part of the stable consumer contract yet.
+                pass
+
+    diff_label = next((label for label in images if label.startswith("SharpMush difference:")), "")
+    source_diff = None
+    favored = None
+    match = re.search(r"SharpMush difference:\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*pp(?:;\s*(.+?))?$", diff_label)
+    if match:
+        source_diff = _number(match.group(1))
+        selection = selection_key(match.group(2) or "", first_team, second_team, market)
+        favored = selection
+
+    if market == "spread":
+        # The observed analysis page exposes market-wide splits but no stable
+        # line identifier. Keep lines null instead of attaching an unverified line.
+        market_lines = {"home_line": None, "away_line": None, "market_scope": "market_level"}
+    elif market == "total":
+        market_lines = {"line": None, "market_scope": "market_level"}
+    else:
+        market_lines = {"market_scope": "market_level"}
+    available = all(fields[side]["sharp_pct"] is not None and fields[side]["mush_pct"] is not None for side in sides)
+    validation_errors = []
+    for field in ("sharp_pct", "mush_pct", "public_bet_pct", "money_pct"):
+        values = [fields[side][field] for side in sides]
+        if all(value is not None for value in values) and abs(sum(values) - 100) > 3.5:
+            validation_errors.append(f"{field}: two-sided source percentages sum to {sum(values):g}, outside rounding tolerance")
+    result = {
+        "status": "parse_error" if validation_errors else ("available" if available else "insufficient_data"),
+        **market_lines,
+        **fields,
+        "source_differential": source_diff,
+        "favored_selection": favored,
+        "sharp_bet_count": counts["sharp"],
+        "mush_bet_count": counts["mush"],
+        "ranked_bet_count": counts["sharp"] + counts["mush"] if counts["sharp"] is not None and counts["mush"] is not None else None,
+        "total_bet_count": total_bets,
+        "total_money_risked": total_money,
+        "source_url": source_url,
+        "source_updated_at": None,
+        "fetched_at": fetched_at,
+    }
+    if validation_errors:
+        result["validation_errors"] = validation_errors
+    if etag:
+        result["source_etag"] = etag
+    if last_modified:
+        result["source_last_modified"] = last_modified
+    return result
+
+
+def source_page_dates(event: dict) -> list[date]:
+    start = get_event_time(event)
+    if not start:
+        return []
+    central_date = start.astimezone(ZoneInfo("America/Chicago")).date()
+    utc_date = start.date()
+    return list(dict.fromkeys((central_date, utc_date)))
+
+
+def refresh_interval(event: dict, prior_market: dict | None, now: datetime) -> timedelta:
+    start = get_event_time(event)
+    hours = (start - now).total_seconds() / 3600 if start else 0
+    status = str((prior_market or {}).get("status") or "")
+    if status in ("available", "stale"):
+        if hours <= 2: return timedelta(minutes=30)
+        if hours <= 12: return timedelta(hours=1)
+        if hours <= 48: return timedelta(hours=3)
+        if hours <= 168: return timedelta(hours=12)
+        return timedelta(hours=24)
+    if hours <= 12: return timedelta(minutes=30)
+    if hours <= 48: return timedelta(hours=2)
+    return timedelta(hours=12)
+
+
+def market_due(event: dict, previous_market: dict | None, now: datetime) -> bool:
+    if not previous_market:
+        return True
+    fetched = get_event_time({"commence_time": previous_market.get("fetched_at")})
+    if fetched is None:
+        try:
+            fetched = datetime.fromisoformat(str(previous_market.get("fetched_at", "")).replace("Z", "+00:00")).astimezone(timezone.utc)
+        except (ValueError, TypeError):
+            return True
+    return now - fetched >= refresh_interval(event, previous_market, now)
+
+
+def cached_event_for(app_event: dict, previous: dict[str, dict]) -> dict | None:
+    event_id = event_key(app_event)
+    candidate = previous.get(event_id)
+    if candidate:
+        same, _ = same_teams(app_event, candidate)
+        left, right = get_event_time(app_event), get_event_time(candidate)
+        if same and left and right and abs((left - right).total_seconds()) <= 36 * 3600:
+            return candidate
+    for old in previous.values():
+        same, _ = same_teams(app_event, old)
+        left, right = get_event_time(app_event), get_event_time(old)
+        if same and left and right and abs((left - right).total_seconds()) <= 36 * 3600:
+            return old
+    return None
+
+
+def match_schedule_card(app_event: dict, cards: list[dict]) -> tuple[dict | None, bool]:
+    possible = []
+    app_time = get_event_time(app_event)
+    if not app_time:
+        return None, False
+    for card in cards:
+        if event_sport(card) != event_sport(app_event):
+            continue
+        same, reversed_teams = same_teams(app_event, card)
+        source_time = get_event_time(card)
+        if not same or not source_time:
+            continue
+        delta = abs((app_time - source_time).total_seconds())
+        if delta <= 36 * 3600:
+            possible.append((delta, card, reversed_teams))
+    possible.sort(key=lambda row: row[0])
+    if not possible:
+        return None, False
+    if len(possible) > 1 and possible[1][0] - possible[0][0] < 5 * 60:
+        return None, False
+    return possible[0][1], possible[0][2]
+
+
+def _run_bounded(tasks: Iterable[tuple[Any, Callable[[], Any]]], concurrency: int,
+                 stop_event: threading.Event) -> list[tuple[Any, Any, Exception | None]]:
+    pending_tasks = iter(tasks)
+    results: list[tuple[Any, Any, Exception | None]] = []
+    with ThreadPoolExecutor(max_workers=max(1, min(concurrency, 6))) as pool:
+        active = {}
+        exhausted = False
+        while active or not exhausted:
+            while len(active) < max(1, min(concurrency, 6)) and not exhausted and not stop_event.is_set():
+                try:
+                    key, fn = next(pending_tasks)
+                except StopIteration:
+                    exhausted = True
+                    break
+                active[pool.submit(fn)] = key
+            if not active:
+                break
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
+                key = active.pop(future)
+                try:
+                    results.append((key, future.result(), None))
+                except Exception as exc:  # reported to caller as a market or sport failure
+                    if isinstance(exc, AccessRestricted):
+                        stop_event.set()
+                    results.append((key, None, exc))
+        return results
+
+
+def load_app_events(sports: set[str], budget: RequestBudget,
+                    previous_payloads: dict[str, dict]) -> tuple[list[dict], dict[str, str]]:
+    events: list[dict] = []
+    failures: dict[str, str] = {}
+    for sport in sorted(sports):
+        try:
+            payload = fetch_json(RTM_INDEX_URL.format(sport=sport), budget)
+            rows = payload.get("events") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                raise ValueError("game-odds index has no events list")
+            events.extend({**row, "sport": sport} for row in rows if isinstance(row, dict))
+        except Exception as exc:
+            failures[sport] = "fetch_error"
+            old = previous_payloads.get(sport, {})
+            for event in old.get("events", []) if isinstance(old, dict) else []:
+                if not isinstance(event, dict):
+                    continue
+                events.append({
+                    "event_id": event.get("event_id"), "sport": sport,
+                    "home_team": event.get("home_team"), "away_team": event.get("away_team"),
+                    "home_abbr": event.get("home_abbr"), "away_abbr": event.get("away_abbr"),
+                    "commence_time": event.get("commence_time"), "status": event.get("status", "scheduled"),
+                })
+    return events, failures
+
+
+def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str, dict],
+                         now: datetime, lookahead_days: int = 30, max_requests: int = 240,
+                         concurrency: int = 4, debug: bool = False) -> tuple[list[dict], list[dict], dict[str, str], int]:
+    budget = RequestBudget(max_requests)
+    stop_event = threading.Event()
+    app_events, schedule_failures = load_app_events(selected_sports, budget, previous_payloads)
+    eligible = [event for event in app_events if event_sport(event) in selected_sports and event_is_in_window(event, now, lookahead_days)]
+    previous_by_sport: dict[str, dict[str, dict]] = {}
+    for sport, payload in previous_payloads.items():
+        previous_by_sport[sport] = {str(event.get("event_id")): event for event in payload.get("events", []) if isinstance(event, dict)}
+
+    app_to_old: dict[str, dict | None] = {}
+    missing_route_events: list[dict] = []
+    for app_event in eligible:
+        sport = event_sport(app_event)
+        old = cached_event_for(app_event, previous_by_sport.get(sport, {}))
+        app_to_old[app_key(app_event)] = old
+        if not old or not old.get("source_url"):
+            missing_route_events.append(app_event)
+
+    # Discover source event cards from their date-selected league pages. The
+    # dates include both Central and UTC to cover games crossing midnight.
+    schedule_urls: dict[str, tuple[str, str]] = {}
+    for event in missing_route_events:
+        sport, league = event_sport(event), LEAGUES[event_sport(event)]
+        for source_date in source_page_dates(event):
+            url = f"{BASE_URL}/leagues/{league}?date={source_date.isoformat()}"
+            schedule_urls[url] = (sport, league)
+    schedule_cards: dict[str, list[dict]] = {sport: [] for sport in selected_sports}
+    schedule_tasks = []
+    for url, (sport, league) in schedule_urls.items():
+        def task(url=url, league=league):
+            html, _, status = request_html(url, budget, stop_event)
+            if status == 404:
+                return []
+            return parse_schedule(html or "", league)
+        schedule_tasks.append((url, task))
+    for url, cards, error in _run_bounded(schedule_tasks, concurrency, stop_event):
+        sport, _ = schedule_urls[url]
+        if error:
+            if isinstance(error, AccessRestricted):
+                for failed_sport in selected_sports:
+                    schedule_failures[failed_sport] = "access_restricted"
+            elif isinstance(error, RequestBudgetExceeded):
+                pass
+            else:
+                schedule_failures.setdefault(sport, "fetch_error")
+            if debug:
+                print(f"schedule fetch failed: {url}: {error}")
+        else:
+            schedule_cards[sport].extend(cards or [])
+
+    for sport, cards in schedule_cards.items():
+        schedule_cards[sport] = list({card["source_event_id"]: card for card in cards}.values())
+
+    source_events: list[dict] = []
+    event_market_urls: dict[str, dict[str, str]] = {}
+    event_sources: dict[str, dict] = {}
+    due_markets: list[tuple[str, str, str, dict | None]] = []
+    matched_apps: dict[str, tuple[dict, bool]] = {}
+    for app_event in eligible:
+        sport = event_sport(app_event)
+        event_id = app_key(app_event)
+        old = app_to_old.get(event_id)
+        if sport in schedule_failures:
+            continue
+        cached_match = None
+        if old and old.get("source_url"):
+            same, reversed_teams = same_teams(app_event, old)
+            if same:
+                cached_match = (old, reversed_teams)
+        if not cached_match:
+            cached_match = match_schedule_card(app_event, schedule_cards.get(sport, []))
+        if not cached_match or cached_match[0] is None:
+            continue
+        cached, reversed_teams = cached_match
+        if old and cached is old:
+            event_source = {
+                "event_id": old.get("source_event_id") or old.get("event_id"),
+                "source_event_id": old.get("source_event_id") or old.get("event_id"),
+                "sport": sport, "league": LEAGUES[sport],
+                "home_team": old.get("home_team"),
+                "away_team": old.get("away_team"),
+                "commence_time": old.get("commence_time"),
+                "source_url": old.get("source_url"), "markets": {},
+            }
+            cached_markets = old.get("markets", {})
+            market_urls = {name: market.get("source_url") for name, market in cached_markets.items() if isinstance(market, dict) and market.get("source_url")}
+            # Prior snapshots store markets in the prior RTM orientation. The
+            # final assembly remaps them if this event's home/away order changed.
+            for market_name in ("moneyline", "spread", "total"):
+                market = cached_markets.get(market_name)
+                if not isinstance(market, dict):
+                    continue
+                raw = dict(market)
+                event_source["markets"][market_name] = raw
+            event_market_urls[event_id] = market_urls
+            event_sources[event_id] = event_source
+            matched_apps[event_id] = (event_source, reversed_teams)
+            for market_name in ("moneyline", "spread", "total"):
+                old_market = cached_markets.get(market_name) if isinstance(cached_markets, dict) else None
+                if market_due(app_event, old_market, now):
+                    due_markets.append((event_id, market_name, market_urls.get(market_name, ""), old_market))
+        else:
+            event_source = cached
+            market_urls = {}
+            event_market_urls[event_id] = market_urls
+            event_sources[event_id] = event_source
+            matched_apps[event_id] = (event_source, reversed_teams)
+            # Fetch the actual detail page to discover exact market paths.
+            due_markets.append((event_id, "__discover__", str(event_source.get("source_url") or ""), None))
+
+    # For cached events with missing market paths, request their event page too.
+    for event in eligible:
+        event_id = app_key(event)
+        if event_id in event_sources and any(
+            market_due(event, event_sources[event_id].get("markets", {}).get(name), now)
+            and not event_market_urls.get(event_id, {}).get(name)
+            for name in ("moneyline", "spread", "total")
+        ) and not any(item[0] == event_id and item[1] == "__discover__" for item in due_markets):
+            due_markets.append((event_id, "__discover__", str(event_sources[event_id].get("source_url") or ""), None))
+
+    # Read event detail pages only when their market URLs are absent. Analysis
+    # paths are discovered from the page rather than assumed from a URL template.
+    discovery_events = {}
+    for event_id, name, url, _ in due_markets:
+        if name == "__discover__" and url:
+            discovery_events[event_id] = url
+    existing_market_requests = sum(1 for _, name, url, _ in due_markets if name != "__discover__" and url)
+    remaining_for_discovery = max(0, budget.maximum - budget.used - existing_market_requests)
+    # Reserve one event page, one analysis-navigation page, and three market
+    # pages for each new event. This avoids spending the budget discovering
+    # routes without refreshing actual market data.
+    discovery_limit = remaining_for_discovery // 5
+    event_by_app_key = {app_key(event): event for event in eligible}
+    ordered_discoveries = sorted(
+        discovery_events.items(),
+        key=lambda item: (
+            get_event_time(event_by_app_key[item[0]]) or datetime.max.replace(tzinfo=timezone.utc),
+            item[0],
+        ),
+    )
+    by_sport: dict[str, list[tuple[str, str]]] = {}
+    for item in ordered_discoveries:
+        sport = event_sport(event_by_app_key[item[0]])
+        by_sport.setdefault(sport, []).append(item)
+    fair_quota = max(1, (discovery_limit + len(by_sport) - 1) // len(by_sport)) if by_sport and discovery_limit else 0
+    selected_discoveries = [item for items in by_sport.values() for item in items[:fair_quota]]
+    selected_keys = {item[0] for item in selected_discoveries}
+    fill = [item for item in ordered_discoveries if item[0] not in selected_keys]
+    selected_discoveries = sorted(selected_discoveries, key=lambda item: ordered_discoveries.index(item))[:discovery_limit]
+    if len(selected_discoveries) < discovery_limit:
+        selected_discoveries.extend(fill[:discovery_limit - len(selected_discoveries)])
+    discovery_tasks = [
+        (event_id, lambda url=url: request_html(url, budget, stop_event))
+        for event_id, url in selected_discoveries
+    ]
+    discovery_results = _run_bounded(discovery_tasks, concurrency, stop_event)
+    discovered_events: set[str] = set()
+    discovery_status: dict[str, str] = {}
+    analysis_navigation_tasks = []
+    for event_id, result, error in discovery_results:
+        if error:
+            discovery_status[event_id] = "access_restricted" if isinstance(error, AccessRestricted) else "fetch_error"
+            if isinstance(error, AccessRestricted):
+                for sport in selected_sports:
+                    schedule_failures[sport] = "access_restricted"
+            if debug:
+                print(f"event page discovery failed: event_id={event_id}: {error}")
+            continue
+        html, headers, status = result
+        discovered_events.add(event_id)
+        if status == 404:
+            discovery_status[event_id] = "not_available"
+            continue
+        event_url = str(event_sources[event_id].get("source_url") or "")
+        links = parse_market_links(html or "", event_url)
+        event_market_urls[event_id] = links
+        if links and len(links) < 3:
+            navigation_url = next(iter(links.values()))
+            analysis_navigation_tasks.append((event_id, lambda url=navigation_url: request_html(url, budget, stop_event)))
+
+    # The current Juice Reel event page often links only to its default market.
+    # That discovered analysis page contains the sibling full-game market links.
+    for event_id, result, error in _run_bounded(analysis_navigation_tasks, concurrency, stop_event):
+        if error:
+            discovery_status[event_id] = "access_restricted" if isinstance(error, AccessRestricted) else "fetch_error"
+            if debug:
+                print(f"analysis navigation failed: event_id={event_id}: {error}")
+            continue
+        html, _, status = result
+        if status == 404:
+            discovery_status[event_id] = "not_available"
+            continue
+        event_url = str(event_sources[event_id].get("source_url") or "")
+        sibling_links = parse_market_links(html or "", event_url)
+        event_market_urls.setdefault(event_id, {}).update(sibling_links)
+
+    # Rebuild market refresh jobs now that exact source analysis links are known.
+    market_jobs: list[tuple[str, str, str, dict | None]] = []
+    for event in eligible:
+        event_id = app_key(event)
+        source_event = event_sources.get(event_id)
+        if not source_event:
+            continue
+        old = app_to_old.get(event_id)
+        old_markets = old.get("markets", {}) if old else {}
+        urls = event_market_urls.get(event_id, {})
+        for market_name in ("moneyline", "spread", "total"):
+            previous_market = old_markets.get(market_name) if isinstance(old_markets, dict) else None
+            if market_due(event, previous_market, now):
+                market_jobs.append((event_id, market_name, urls.get(market_name, ""), previous_market))
+    # Nearest and never-fetched markets first; then preserve stable ordering.
+    def priority(job: tuple[str, str, str, dict | None]) -> tuple[float, int]:
+        event_id, _, _, previous_market = job
+        event = next(row for row in eligible if app_key(row) == event_id)
+        start = get_event_time(event)
+        hours = (start - now).total_seconds() / 3600 if start else 0
+        fetched_at = str((previous_market or {}).get("fetched_at") or "")
+        return (max(-1000, hours), 0 if not fetched_at else 1)
+    market_jobs.sort(key=priority)
+
+    market_tasks = []
+    for event_id, market_name, url, previous_market in market_jobs:
+        if not url:
+            continue
+        def task(event_id=event_id, market_name=market_name, url=url, previous_market=previous_market):
+            etag = previous_market.get("source_etag") if isinstance(previous_market, dict) else None
+            modified = previous_market.get("source_last_modified") if isinstance(previous_market, dict) else None
+            html, headers, status = request_html(url, budget, stop_event, etag, modified)
+            if status == 304 and previous_market:
+                return dict(previous_market)
+            if status == 404:
+                return {"status": "not_available", "source_url": url, "fetched_at": now.replace(microsecond=0).isoformat().replace("+00:00", "Z")}
+            if not html:
+                raise ValueError("empty market page")
+            event_source = event_sources[event_id]
+            return parse_market_page(
+                html, market_name, str(event_source.get("home_team") or ""),
+                str(event_source.get("away_team") or ""), url,
+                now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                headers.get("etag"), headers.get("last-modified"),
+            )
+        market_tasks.append(((event_id, market_name, url), task))
+
+    fetched_markets: dict[str, dict[str, dict]] = {}
+    for (event_id, market_name, url), result, error in _run_bounded(market_tasks, concurrency, stop_event):
+        if error:
+            status = "access_restricted" if isinstance(error, AccessRestricted) else "fetch_error"
+            fetched_markets.setdefault(event_id, {})[market_name] = {"status": status, "source_url": url}
+            if debug:
+                print(f"market fetch failed: {event_id} {market_name} {url}: {error}")
+        else:
+            fetched_markets.setdefault(event_id, {})[market_name] = result
+
+    # Assemble source records for the fixture-tested normalizer. Cached markets
+    # that were not due are retained; request-budget misses are marked stale.
+    for app_event in eligible:
+        event_id = app_key(app_event)
+        sport = event_sport(app_event)
+        source = event_sources.get(event_id)
+        if not source:
+            continue
+        old = app_to_old.get(event_id)
+        prior_markets = old.get("markets", {}) if old else {}
+        source_markets: dict[str, dict] = {}
+        for market_name in ("moneyline", "spread", "total"):
+            fresh = fetched_markets.get(event_id, {}).get(market_name)
+            prior = prior_markets.get(market_name) if isinstance(prior_markets, dict) else None
+            if fresh is not None:
+                if fresh.get("status") in ("fetch_error", "access_restricted") and prior:
+                    source_markets[market_name] = {**prior, "status": "fetch_error"}
+                else:
+                    source_markets[market_name] = fresh
+            elif prior:
+                stale = dict(prior)
+                if market_due(app_event, prior, now):
+                    stale["status"] = "stale" if prior.get("status") in ("available", "stale") else prior.get("status")
+                source_markets[market_name] = stale
+            else:
+                url = event_market_urls.get(event_id, {}).get(market_name)
+                missing_status = discovery_status.get(event_id)
+                if url:
+                    status = "fetch_error"
+                elif missing_status:
+                    status = missing_status
+                else:
+                    status = "not_available" if event_id in discovered_events else "insufficient_data"
+                source_markets[market_name] = {"status": status, "source_url": url}
+        event_source = dict(source)
+        _, reversed_teams = matched_apps.get(event_id, (event_source, False))
+        if reversed_teams:
+            for market_name, market in source_markets.items():
+                if market_name in ("moneyline", "spread"):
+                    market["home"], market["away"] = market.get("away"), market.get("home")
+                    if market.get("favored_selection") in ("home", "away"):
+                        market["favored_selection"] = "home" if market["favored_selection"] == "away" else "away"
+                    if market_name == "spread":
+                        market["home_line"], market["away_line"] = market.get("away_line"), market.get("home_line")
+        event_source["markets"] = source_markets
+        event_source["home_team"] = app_event.get("home_team") or app_event.get("home")
+        event_source["away_team"] = app_event.get("away_team") or app_event.get("away")
+        event_source["commence_time"] = app_event.get("commence_time") or app_event.get("start_time") or app_event.get("date")
+        source_events.append(event_source)
+
+    for sport in selected_sports:
+        if sport in schedule_failures and schedule_failures[sport] == "fetch_error":
+            # Missing RTM schedule data means we cannot safely infer an empty
+            # event set. Reuse prior events as stale records where possible.
+            continue
+    if debug:
+        print(f"Live collection used {budget.used}/{budget.maximum} HTTP requests; app_events={len(eligible)}; source_matches={len(source_events)}")
+    return eligible, source_events, schedule_failures, budget.used

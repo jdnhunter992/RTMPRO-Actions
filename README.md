@@ -46,6 +46,7 @@ The publishing helper is `scripts/snapshot_git.py`. Workflows need
 | pikkit-consensus | `Pikkit-Consensus` |
 | propline-game-odds-publish | `propline-game-odds-data` |
 | propline-publish | `propline-player-odds-data` |
+| sharp-tracker-publish | `sharp-tracker` |
 | sharp-odds-ncaaf-publish | `sharpodds-data` |
 | wnba-prop-center-publish | `wnba-prop-center-data` |
 
@@ -70,6 +71,64 @@ Changing the publication destination does not fix upstream API errors, missing
 Python dependencies, or publisher generation bugs. After deploying, run one
 workflow at a time and verify the generated JSON on its branch before switching
 the live frontend to the new URL.
+
+## Sharp Tracker publisher
+
+`scripts/publish_sharp_tracker.py --live` fetches the RTM Pro event indexes
+from the `propline-game-odds-data` branch and retrieves the source's
+server-rendered full-game analysis pages over ordinary HTTP. It discovers event
+and market links from the schedule and event pages, then parses the rendered
+Bet Splits, Money Risked, and best/worst bettor group sections. It does not use
+browser automation or access private account data. Collection stops on 401,
+403, 429, or an access challenge. The user has confirmed permission for live
+collection.
+
+The source currently displays public bet share, money share, best-ranked and
+worst-ranked group shares, the published group differential, best/worst group
+bet counts, tracked bet count, per-side dollars risked, and total dollars at
+risk for each full-game market. It does not expose a stable line association on
+these analysis pages, so spread and total line values remain `null` and the
+market scope is explicitly `market_level`.
+
+Event matching uses exact normalized names, explicit aliases, mascot suffix
+removal, and a bounded scheduled-time match; it never fuzzy-matches by name
+alone. Cached event and market URLs, conditional request headers, refresh
+intervals based on game start time, bounded concurrency, and a per-run request
+budget that limits repeated requests. Individual market failures preserve the last
+successful same-event data as stale. Each sport is written independently and
+unmatched events or parser failures are included in `diagnostics.json`.
+
+The RTM event universe is currently the seven published `game-odds/{sport}`
+indexes. If RTM Pro later surfaces an event without a corresponding game-odds
+index entry, this publisher will not discover that event until the event index
+contains it.
+
+Base44 dispatches `.github/workflows/sharp-tracker-publish.yml` every 30
+minutes. GitHub Actions has no cron schedule; it accepts the Base44
+`workflow_dispatch` with live collection enabled. Manual dry runs and
+sport-specific refreshes remain available. The publisher writes normalized
+files under `sharp-tracker/v1/` (`index.json`, `nfl.json`, `cfb.json`,
+`ncaab.json`, `nhl.json`, `mlb.json`, `wnba.json`, and `nba.json`) on the
+dedicated `sharp-tracker` data branch.
+
+Run the fixture suites with:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_sharp_tracker_*.py' -v
+```
+
+The raw URLs are:
+
+```text
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/index.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/nfl.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/cfb.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/ncaab.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/nhl.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/mlb.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/wnba.json
+https://raw.githubusercontent.com/jdnhunter992/RTMPRO-Actions/sharp-tracker/sharp-tracker/v1/nba.json
+```
 
 ## Existing source credentials
 
