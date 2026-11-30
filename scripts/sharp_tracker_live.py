@@ -1123,6 +1123,10 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
             if status == 404:
                 return {"status": "not_available", "bet_value": value, "fetched_at": fetched_at}
             raw = json.loads(body or "null")
+            # The filtered endpoint wraps its graph payload as {success, data},
+            # unlike the initialSharp object embedded in the page HTML.
+            if isinstance(raw, dict) and isinstance(raw.get("data"), dict):
+                raw = raw["data"]
             if not isinstance(raw, dict) or not isinstance(raw.get("chartPoints"), list):
                 raise ValueError("filtered graph response is missing chartPoints")
             return {"status": "available", "bet_value": value, **normalize_graph_dataset(raw, fetched_at)}
