@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -233,6 +234,8 @@ def normalize_market(raw: Any, market_name: str, reversed_teams: bool, fetched_a
             result.update(home_line=raw.get("away_line" if reversed_teams else "home_line"),
                           away_line=raw.get("home_line" if reversed_teams else "away_line"))
         if market_name == "total": result["line"] = raw.get("line")
+        if isinstance(raw.get("graph"), dict): result["graph"] = raw["graph"]
+        if raw.get("graph_file"): result["graph_file"] = raw["graph_file"]
         return result
     result = empty_market(status, raw.get("fetched_at") or fetched_at)
     if market_name == "spread":
@@ -258,6 +261,10 @@ def normalize_market(raw: Any, market_name: str, reversed_teams: bool, fetched_a
     elif market_name == "total":
         result["line"] = raw.get("line")
     result["favored_selection"] = raw.get("favored_selection")
+    if isinstance(raw.get("graph"), dict):
+        result["graph"] = raw["graph"]
+    if raw.get("graph_file"):
+        result["graph_file"] = raw["graph_file"]
     if reversed_teams and market_name in ("moneyline", "spread") and result["favored_selection"] in ("home", "away"):
         result["favored_selection"] = "home" if result["favored_selection"] == "away" else "away"
     return result
@@ -526,15 +533,47 @@ def write_output(payloads: dict[str, dict], output_dir: Path, issues: list[str],
     version_dir = output_dir / "sharp-tracker" / "v1"
     version_dir.mkdir(parents=True, exist_ok=True)
     summaries = {}
+    referenced_graphs: set[str] = set()
     for sport, payload in payloads.items():
         errors = validate_dataset(payload)
         if errors:
             raise ValueError(f"Refusing to write invalid {sport} dataset: {'; '.join(errors)}")
+        for event in payload.get("events", []):
+            event_id = str(event.get("event_id") or "")
+            for market_name, market in event.get("markets", {}).items():
+                if not isinstance(market, dict):
+                    continue
+                if isinstance(market.get("graph_file"), str):
+                    referenced_graphs.add(market["graph_file"])
+                if not isinstance(market.get("graph"), dict):
+                    continue
+                digest = hashlib.sha256(f"{sport}:{event_id}".encode("utf-8")).hexdigest()[:20]
+                relative = f"graphs/{sport}/{digest}/{market_name}.json"
+                graph_path = version_dir / relative
+                graph_path.parent.mkdir(parents=True, exist_ok=True)
+                graph_path.write_text(json.dumps(market.pop("graph"), ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
+                market["graph_file"] = relative
+                referenced_graphs.add(relative)
         path = version_dir / f"{sport}.json"
         temp = path.with_suffix(".json.tmp")
         temp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
         temp.replace(path)
         summaries[sport] = {**summarize(sport, payload["events"]), "refreshed_at": payload["generated_at"]}
+    # Remove orphaned graph caches for refreshed sports while preserving other
+    # sports that were not part of this run.
+    for sport in payloads:
+        sport_graph_dir = version_dir / "graphs" / sport
+        if not sport_graph_dir.exists():
+            continue
+        for graph_path in sport_graph_dir.rglob("*.json"):
+            relative = graph_path.relative_to(version_dir).as_posix()
+            if relative not in referenced_graphs:
+                graph_path.unlink(missing_ok=True)
+        for directory in sorted((p for p in sport_graph_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
     for path in sorted(version_dir.glob("*.json")):
         sport = path.stem
         if sport in summaries or sport not in SPORTS:
@@ -568,6 +607,20 @@ def load_previous(output_dir: Path, sports: set[str]) -> dict[str, dict]:
         if path.exists():
             try:
                 result[sport] = read_json(path)
+                version_dir = path.parent
+                for event in result[sport].get("events", []):
+                    for market in event.get("markets", {}).values():
+                        relative = market.get("graph_file") if isinstance(market, dict) else None
+                        if not isinstance(relative, str):
+                            continue
+                        graph_path = (version_dir / relative).resolve()
+                        if version_dir.resolve() not in graph_path.parents:
+                            continue
+                        if graph_path.is_file():
+                            try:
+                                market["graph"] = read_json(graph_path)
+                            except ValueError:
+                                print(f"warning: ignoring invalid graph cache {graph_path}", file=sys.stderr)
             except ValueError:
                 print(f"warning: ignoring invalid prior snapshot {path}", file=sys.stderr)
     return result

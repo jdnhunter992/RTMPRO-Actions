@@ -1,8 +1,8 @@
 """Live Juice Reel page collector for the Sharp Tracker dataset.
 
-Only the publicly rendered full-game moneyline, spread, and total analysis
-pages are requested. No browser, login, private account data, or bypass logic is
-used. The collector stops immediately on 401/403/429 or a challenge page.
+Only public schedule, full-game analysis, and filtered graph API responses are
+requested. No browser, login, private account data, or bypass logic is used.
+The collector stops immediately on 401/403/429 or a challenge page.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -279,10 +279,11 @@ def event_is_in_window(event: dict, now: datetime) -> bool:
 
 
 def request_html(url: str, budget: RequestBudget, stop_event: threading.Event,
-                 etag: str | None = None, last_modified: str | None = None) -> tuple[str | None, dict[str, str], int]:
+                 etag: str | None = None, last_modified: str | None = None,
+                 accept: str = "text/html,application/xhtml+xml") -> tuple[str | None, dict[str, str], int]:
     headers = {
         "User-Agent": "SharpTrackerPublisher/1.0 (authorized public market data collection)",
-        "Accept": "text/html,application/xhtml+xml",
+        "Accept": accept,
         "Accept-Language": "en-US,en;q=0.8",
     }
     if etag:
@@ -324,6 +325,86 @@ def request_html(url: str, budget: RequestBudget, stop_event: threading.Event,
     raise RuntimeError(f"request failed for {url}")
 
 
+def extract_initial_sharp(html: str) -> dict | None:
+    """Read Juice Reel's public, server-rendered sharp graph payload."""
+    for match in re.finditer(r"<script[^>]*>(.*?)</script\s*>", html, re.I | re.S):
+        script = match.group(1)
+        # Next.js streams script chunks as JSON string literals. Decode those
+        # strings first so embedded object boundaries are unambiguous.
+        chunks = [script]
+        for literal in re.findall(r"self\.__next_f\.push\(\[\s*\d+\s*,\s*(\"(?:\\.|[^\"])*\")\s*\]\)", script):
+            try:
+                chunks.append(json.loads(literal))
+            except json.JSONDecodeError:
+                continue
+        for chunk in chunks:
+            marker = re.search(r'["\\]initialSharp["\\]\s*:', chunk)
+            if not marker:
+                continue
+            start = chunk.find("{", marker.end())
+            if start < 0:
+                continue
+            try:
+                value, _ = json.JSONDecoder().raw_decode(chunk[start:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict) and isinstance(value.get("chartPoints"), list):
+                return value
+    return None
+
+
+def normalize_graph_dataset(raw: dict, fetched_at: str) -> dict:
+    points = []
+    for point in raw.get("chartPoints", []) if isinstance(raw.get("chartPoints"), list) else []:
+        if not isinstance(point, dict):
+            continue
+        meta = point.get("meta") if isinstance(point.get("meta"), dict) else {}
+        x, y = point.get("x"), point.get("y")
+        try:
+            percentile = float(x) * 100 if x is not None else None
+        except (TypeError, ValueError):
+            percentile = None
+        try:
+            average_units = float(y) if y is not None else None
+        except (TypeError, ValueError):
+            average_units = None
+        points.append({
+            "percentile": percentile,
+            "average_units_risked": average_units,
+            "label": point.get("yString"),
+            "home_bets": meta.get("homeTeamBets"),
+            "away_bets": meta.get("awayTeamBets"),
+            "other_bets": meta.get("otherPositionBets"),
+            "home_units_risked": meta.get("totalHomeUnits"),
+            "away_units_risked": meta.get("totalAwayUnits"),
+            "other_units_risked": meta.get("totalOtherUnits"),
+            "most_bets_side": meta.get("mostBetsFieldName"),
+            "source_x": x,
+            "source_y": y,
+            "source_meta": meta,
+        })
+    return {
+        "fetched_at": fetched_at,
+        "chart_points": points,
+        "bet_meta": raw.get("betMeta") if isinstance(raw.get("betMeta"), dict) else {},
+        "event_meta": raw.get("eventMeta") if isinstance(raw.get("eventMeta"), dict) else {},
+        "source": {key: raw.get(key) for key in ("eventId", "betKey") if raw.get(key) is not None},
+    }
+
+
+def option_value(option: Any) -> Any:
+    if not isinstance(option, dict):
+        return option
+    for key in ("value", "betValue", "line", "name", "label"):
+        if option.get(key) is not None:
+            return option[key]
+    return None
+
+
+def option_key(value: Any) -> str:
+    return str(value).strip()
+
+
 def retry_wait(attempt: int, retry_after: str | None = None) -> float:
     if retry_after:
         try:
@@ -359,7 +440,7 @@ def parse_schedule(html: str, league: str) -> list[dict]:
     for anchor in parser.anchors:
         href = anchor.get("href") or ""
         path = urlparse(href).path
-        if not path.startswith(prefix) or "/team/" in path or "/analysis/" in path:
+        if not path.startswith(prefix) or "/team/" in path or "/analysis/" in path or "/markets/" in path:
             continue
         route = re.match(rf"^/leagues/{re.escape(league)}/\d{{4}}-\d{{2}}-\d{{2}}/.+", path)
         if not route or path in seen:
@@ -390,7 +471,7 @@ def parse_market_links(html: str, event_url: str) -> dict[str, str]:
     result: dict[str, str] = {}
     for anchor in parser.anchors:
         href = anchor.get("href") or ""
-        match = re.search(r"/analysis/([^/?#]+)", urlparse(href).path)
+        match = re.search(r"/(?:analysis|markets)/([^/?#]+)", urlparse(href).path)
         if not match:
             continue
         market = MARKET_ALIASES.get(match.group(1).lower())
@@ -519,6 +600,24 @@ def parse_market_page(html: str, market: str, first_team: str, second_team: str,
         "source_updated_at": None,
         "fetched_at": fetched_at,
     }
+    sharp = extract_initial_sharp(html)
+    if sharp:
+        graph_event_id = sharp.get("eventId")
+        try:
+            graph_event_id = int(graph_event_id)
+        except (TypeError, ValueError):
+            graph_event_id = str(graph_event_id) if graph_event_id is not None else None
+        options = sharp.get("betValueOptions") if isinstance(sharp.get("betValueOptions"), list) else []
+        result["graph"] = {
+            "schema_version": 1,
+            "source_event_id": graph_event_id,
+            "bet_key": sharp.get("betKey"),
+            "source_home_team": first_team,
+            "source_away_team": second_team,
+            "bet_value_options": options,
+            "all": normalize_graph_dataset(sharp, fetched_at),
+            "by_bet_value": {},
+        }
     if validation_errors:
         result["validation_errors"] = validation_errors
     if etag:
@@ -915,6 +1014,7 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
 
     # Assemble source records for the fixture-tested normalizer. Cached markets
     # that were not due are retained; request-budget misses are marked stale.
+    line_jobs: list[tuple[str, str, str, Any, dict]] = []
     for app_event in eligible:
         event_id = app_key(app_event)
         sport = event_sport(app_event)
@@ -931,6 +1031,12 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
                 if fresh.get("status") in ("fetch_error", "access_restricted") and prior:
                     source_markets[market_name] = {**prior, "status": "fetch_error"}
                 else:
+                    old_graph = prior.get("graph") if isinstance(prior, dict) else None
+                    new_graph = fresh.get("graph") if isinstance(fresh, dict) else None
+                    if isinstance(old_graph, dict) and isinstance(new_graph, dict):
+                        cached_values = old_graph.get("by_bet_value")
+                        if isinstance(cached_values, dict):
+                            new_graph["by_bet_value"] = {**cached_values, **(new_graph.get("by_bet_value") or {})}
                     source_markets[market_name] = fresh
             elif prior:
                 stale = dict(prior)
@@ -947,6 +1053,28 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
                 else:
                     status = "not_available" if event_id in discovered_events else "insufficient_data"
                 source_markets[market_name] = {"status": status, "source_url": url}
+            market_record = source_markets[market_name]
+            graph = market_record.get("graph") if isinstance(market_record, dict) else None
+            if market_name in ("spread", "total") and isinstance(graph, dict) and graph.get("source_event_id") and graph.get("bet_key"):
+                cached_values = graph.get("by_bet_value") if isinstance(graph.get("by_bet_value"), dict) else {}
+                for option in graph.get("bet_value_options", []):
+                    value = option_value(option)
+                    key = option_key(value) if value is not None else ""
+                    if not key or key.lower() in ("all", "any"):
+                        continue
+                    cached = cached_values.get(key)
+                    cached_at = None
+                    if isinstance(cached, dict) and cached.get("status") in ("available", "not_available"):
+                        try:
+                            cached_at = datetime.fromisoformat(str(cached.get("fetched_at") or "").replace("Z", "+00:00"))
+                        except ValueError:
+                            cached_at = None
+                    # A 24-hour refresh window spreads per-line requests over the
+                    # publisher's existing 30-minute schedule and request cap.
+                    if cached_at and cached_at.tzinfo is None:
+                        cached_at = cached_at.replace(tzinfo=timezone.utc)
+                    if not cached_at or now - cached_at.astimezone(timezone.utc) >= timedelta(hours=24):
+                        line_jobs.append((event_id, market_name, key, value, graph))
         event_source = dict(source)
         _, reversed_teams = matched_apps.get(event_id, (event_source, False))
         if reversed_teams:
@@ -963,11 +1091,59 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
         event_source["commence_time"] = app_event.get("commence_time") or app_event.get("start_time") or app_event.get("date")
         source_events.append(event_source)
 
+    # The source exposes each spread/total number as its own filtered graph.
+    # Fetch as many missing/stale line datasets as fit in the already bounded
+    # request budget; unfilled values are retried on the next workflow run.
+    remaining_line_requests = max(0, budget.maximum - budget.used)
+    line_jobs.sort(key=lambda item: (
+        get_event_time(next((row for row in eligible if app_key(row) == item[0]), {})) or datetime.max.replace(tzinfo=timezone.utc),
+        0 if item[4].get("by_bet_value", {}).get(item[2]) is None else 1,
+        item[0], item[1], item[2],
+    ))
+    # Round-robin across games and markets so one game with many line options
+    # cannot consume the whole budget before other games get any line data.
+    grouped_line_jobs: dict[tuple[str, str], list[tuple[str, str, str, Any, dict]]] = {}
+    for job in line_jobs:
+        grouped_line_jobs.setdefault((job[0], job[1]), []).append(job)
+    selected_line_jobs = []
+    group_rows = list(grouped_line_jobs.values())
+    for offset in range(max((len(group) for group in group_rows), default=0)):
+        for group in group_rows:
+            if offset < len(group) and len(selected_line_jobs) < remaining_line_requests:
+                selected_line_jobs.append(group[offset])
+        if len(selected_line_jobs) >= remaining_line_requests:
+            break
+    line_tasks = []
+    for event_id, market_name, key, value, graph in selected_line_jobs:
+        query = urlencode({"betKey": graph["bet_key"], "betValues": str(value)})
+        url = f"{BASE_URL}/api/events/{graph['source_event_id']}/sharpmush?{query}"
+        def task(url=url, value=value):
+            body, _, status = request_html(url, budget, stop_event, accept="application/json")
+            fetched_at = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            if status == 404:
+                return {"status": "not_available", "bet_value": value, "fetched_at": fetched_at}
+            raw = json.loads(body or "null")
+            if not isinstance(raw, dict) or not isinstance(raw.get("chartPoints"), list):
+                raise ValueError("filtered graph response is missing chartPoints")
+            return {"status": "available", "bet_value": value, **normalize_graph_dataset(raw, fetched_at)}
+        line_tasks.append(((event_id, market_name, key, value), task))
+    job_graphs = {(event_id, market_name, key): graph for event_id, market_name, key, value, graph in selected_line_jobs}
+    for (event_id, market_name, key, value), result, error in _run_bounded(line_tasks, concurrency, stop_event):
+        graph = job_graphs.get((event_id, market_name, key))
+        if not isinstance(graph, dict):
+            continue
+        graph.setdefault("by_bet_value", {})[key] = result if not error else {
+            "status": "fetch_error", "bet_value": value,
+            "fetched_at": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        }
+        if error and debug:
+            print(f"filtered graph fetch failed: {event_id} {market_name} {key}: {error}")
+
     for sport in selected_sports:
         if sport in schedule_failures and schedule_failures[sport] == "fetch_error":
             # Missing RTM schedule data means we cannot safely infer an empty
             # event set. Reuse prior events as stale records where possible.
             continue
     if debug:
-        print(f"Live collection used {budget.used}/{budget.maximum} HTTP requests; app_events={len(eligible)}; source_matches={len(source_events)}")
+        print(f"Live collection used {budget.used}/{budget.maximum} HTTP requests; app_events={len(eligible)}; source_matches={len(source_events)}; filtered_graph_lines={len(selected_line_jobs)}; deferred_graph_lines={max(0, len(line_jobs) - len(selected_line_jobs))}")
     return eligible, source_events, schedule_failures, budget.used
