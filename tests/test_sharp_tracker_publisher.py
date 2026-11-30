@@ -47,7 +47,7 @@ class SharpTrackerPublisherTests(unittest.TestCase):
                                   "nhl": "nhl", "mlb": "mlb", "wnba": "wnba", "nba": "nba"})
         events = [app_event(sport=sport, event_id=f"id-{sport}") for sport in SPORTS]
         sources = [source_event(sport=sport, event_id=f"src-{sport}") for sport in SPORTS]
-        payloads, issues = build_payloads(events, sources, NOW, 30, False, set(SPORTS))
+        payloads, issues = build_payloads(events, sources, NOW, False, set(SPORTS))
         self.assertEqual(set(payloads), set(SPORTS))
         self.assertTrue(all(payload["events"][0]["league"] == SPORTS[sport] for sport, payload in payloads.items()))
         self.assertEqual(issues, [])
@@ -58,7 +58,7 @@ class SharpTrackerPublisherTests(unittest.TestCase):
             self.assertEqual(event["markets"]["total"]["status"], "not_available")
 
     def test_live_disabled_state_is_explicitly_access_restricted(self):
-        payloads, _ = build_payloads([app_event()], [], NOW, 30, False, {"nfl"}, source_disabled=True)
+        payloads, _ = build_payloads([app_event()], [], NOW, False, {"nfl"}, source_disabled=True)
         self.assertEqual(payloads["nfl"]["events"][0]["markets"]["moneyline"]["status"], "access_restricted")
 
     def test_market_values_preserve_source_differential_and_zero(self):
@@ -158,7 +158,7 @@ class SharpTrackerPublisherTests(unittest.TestCase):
         previous_nfl = make_event(nfl, source_event("nfl", "nfl-src"), False, "team_time", "2026-11-29T18:00:00Z")
         previous_nfl["markets"]["moneyline"]["fetched_at"] = "2026-11-29T18:00:00Z"
         payloads, issues = build_payloads(
-            [nfl, nba], [nba_source], NOW, 30, False, {"nfl", "nba"},
+            [nfl, nba], [nba_source], NOW, False, {"nfl", "nba"},
             {"nfl": {"events": [previous_nfl]}}, source_failures={"nfl": "fetch_error"},
         )
         self.assertEqual(payloads["nfl"]["events"][0]["markets"]["moneyline"]["status"], "stale")
@@ -173,28 +173,42 @@ class SharpTrackerPublisherTests(unittest.TestCase):
         self.assertEqual(retry_delay(0, "Mon, 30 Nov 2026 18:00:09 GMT", fixed_now), 9)
 
     def test_offseason_has_empty_sport_datasets(self):
-        payloads, issues = build_payloads([], [], NOW, 30, False, set(SPORTS))
+        payloads, issues = build_payloads([], [], NOW, False, set(SPORTS))
         self.assertEqual(len(payloads), 7)
         self.assertTrue(all(payload["events"] == [] and payload["event_count"] == 0 for payload in payloads.values()))
         self.assertEqual(issues, [])
 
+    def test_upcoming_window_is_seven_days_for_nfl_cfb_and_two_days_otherwise(self):
+        events = [
+            app_event("nfl", "nfl-3d", start="2026-12-03T18:00:00Z"),
+            app_event("cfb", "cfb-3d", start="2026-12-03T18:00:00Z"),
+            app_event("nba", "nba-2d", start="2026-12-02T18:00:00Z"),
+            app_event("nba", "nba-3d", start="2026-12-03T18:00:00Z"),
+            app_event("ncaab", "ncaab-3d", start="2026-12-03T18:00:00Z"),
+        ]
+        payloads, _ = build_payloads(events, [], NOW, False, {"nfl", "cfb", "nba", "ncaab"})
+        self.assertEqual({event["event_id"] for event in payloads["nfl"]["events"]}, {"nfl-3d"})
+        self.assertEqual({event["event_id"] for event in payloads["cfb"]["events"]}, {"cfb-3d"})
+        self.assertEqual({event["event_id"] for event in payloads["nba"]["events"]}, {"nba-2d"})
+        self.assertEqual(payloads["ncaab"]["events"], [])
+
     def test_completed_events_are_skipped_unless_historical_is_enabled(self):
         final = app_event(start="2026-11-30T12:00:00Z", status="final")
-        normal, _ = build_payloads([final], [], NOW, 30, False, {"nfl"})
-        historical, _ = build_payloads([final], [], NOW, 30, True, {"nfl"})
+        normal, _ = build_payloads([final], [], NOW, False, {"nfl"})
+        historical, _ = build_payloads([final], [], NOW, True, {"nfl"})
         self.assertEqual(normal["nfl"]["events"], [])
         self.assertEqual(len(historical["nfl"]["events"]), 1)
 
     def test_duplicate_event_ids_are_only_emitted_once(self):
         duplicate = app_event()
-        payloads, issues = build_payloads([duplicate, duplicate], [], NOW, 30, False, {"nfl"})
+        payloads, issues = build_payloads([duplicate, duplicate], [], NOW, False, {"nfl"})
         self.assertEqual(len(payloads["nfl"]["events"]), 1)
         self.assertTrue(any("duplicate RTM event" in item for item in issues))
 
     def test_duplicate_matchups_with_different_ids_are_not_published_twice(self):
         first = app_event(event_id="game-a")
         second = app_event(event_id="game-b")
-        payloads, issues = build_payloads([first, second], [], NOW, 30, False, {"nfl"})
+        payloads, issues = build_payloads([first, second], [], NOW, False, {"nfl"})
         self.assertEqual(len(payloads["nfl"]["events"]), 1)
         self.assertTrue(any("duplicate RTM matchup" in item for item in issues))
 
@@ -209,7 +223,7 @@ class SharpTrackerPublisherTests(unittest.TestCase):
                 read_json(path)
 
     def test_validation_rejects_bad_percentages_and_nonfinite_json(self):
-        payloads, _ = build_payloads([app_event()], [source_event()], NOW, 30, False, {"nfl"})
+        payloads, _ = build_payloads([app_event()], [source_event()], NOW, False, {"nfl"})
         payload = payloads["nfl"]
         payload["events"][0]["markets"]["moneyline"]["home"]["sharp_pct"] = 101
         self.assertTrue(any("percentage outside" in error for error in validate_dataset(payload)))
@@ -217,7 +231,7 @@ class SharpTrackerPublisherTests(unittest.TestCase):
         self.assertTrue(any("finite number" in error for error in validate_dataset(payload)))
 
     def test_write_output_creates_all_consistent_sport_files_and_index(self):
-        payloads, issues = build_payloads([app_event()], [source_event()], NOW, 30, False, set(SPORTS))
+        payloads, issues = build_payloads([app_event()], [source_event()], NOW, False, set(SPORTS))
         with tempfile.TemporaryDirectory() as tmp:
             index = write_output(payloads, Path(tmp), issues, STAMP)
             base = Path(tmp) / "sharp-tracker" / "v1"

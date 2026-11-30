@@ -18,6 +18,13 @@ SPORTS = {
     "nfl": "nfl", "cfb": "ncaaf", "ncaab": "ncaab", "nhl": "nhl",
     "mlb": "mlb", "wnba": "wnba", "nba": "nba",
 }
+EXTENDED_LOOKAHEAD_SPORTS = {"nfl", "cfb"}
+
+
+def lookahead_days_for(sport: str) -> int:
+    return 7 if sport in EXTENDED_LOOKAHEAD_SPORTS else 2
+
+
 MARKETS = ("moneyline", "spread", "total")
 SELECTIONS = {"moneyline": ("home", "away"), "spread": ("home", "away"), "total": ("over", "under")}
 STAT_FIELDS = ("sharp_pct", "mush_pct", "public_bet_pct", "money_pct", "money_risked")
@@ -329,7 +336,7 @@ def make_event(app_event: dict, source: dict | None, reversed_teams: bool, match
     }
 
 
-def should_keep_upcoming(event: dict, now: datetime, lookahead_days: int, include_historical: bool) -> bool:
+def should_keep_upcoming(event: dict, now: datetime, include_historical: bool) -> bool:
     status = str(event.get("status") or "").lower()
     if any(token in status for token in ("final", "complete", "completed", "closed")) and not include_historical:
         return False
@@ -339,7 +346,7 @@ def should_keep_upcoming(event: dict, now: datetime, lookahead_days: int, includ
     in_progress = any(token in status for token in ("live", "in_progress", "in progress", "in-progress"))
     if not include_historical and start < now and not in_progress:
         return False
-    return start <= now + timedelta(days=lookahead_days)
+    return start <= now + timedelta(days=lookahead_days_for(event_sport(event)))
 
 
 def validate_market(market: dict, name: str) -> list[str]:
@@ -449,11 +456,11 @@ def summarize(sport: str, events: list[dict]) -> dict:
 
 
 def build_payloads(app_events: list[dict], source_events: list[dict], now: datetime,
-                   lookahead_days: int, include_historical: bool, selected_sports: set[str],
+                   include_historical: bool, selected_sports: set[str],
                    previous: dict[str, dict] | None = None, source_disabled: bool = False,
                    source_failures: dict[str, str] | None = None) -> tuple[dict[str, dict], list[str]]:
     issues: list[str] = []
-    eligible = [event for event in app_events if event_sport(event) in selected_sports and should_keep_upcoming(event, now, lookahead_days, include_historical)]
+    eligible = [event for event in app_events if event_sport(event) in selected_sports and should_keep_upcoming(event, now, include_historical)]
     seen: set[tuple[str, str]] = set()
     per_sport: dict[str, list[dict]] = {sport: [] for sport in SPORTS if sport in selected_sports}
     accepted_app_events: dict[str, list[dict]] = {sport: [] for sport in per_sport}
@@ -573,20 +580,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source-dir", type=Path, help="per-sport authorized JSON files ({sport}.json), allowing independent sport failures")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--sports", default=",".join(SPORTS), help="comma-separated app sports")
-    parser.add_argument("--lookahead-days", type=int, default=30)
     parser.add_argument("--max-requests", type=int, default=240, help="maximum total upstream page and event-index requests")
     parser.add_argument("--concurrency", type=int, default=4, help="maximum concurrent source requests (1-6)")
     parser.add_argument("--include-historical", action="store_true")
     parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--dry-run", action="store_true", help="validate and write local output only")
     parser.add_argument("--live", action="store_true", help="fetch RTM event indexes and authorized public analysis pages")
     args = parser.parse_args(argv)
     selected = {item.strip().lower() for item in args.sports.split(",") if item.strip()}
     unknown = selected - set(SPORTS)
     if unknown or not selected:
         parser.error(f"unsupported or empty sports selection: {sorted(unknown or selected)}")
-    if args.lookahead_days < 0 or args.lookahead_days > 365:
-        parser.error("--lookahead-days must be from 0 to 365")
     if args.max_requests < 1 or args.max_requests > 5000:
         parser.error("--max-requests must be from 1 to 5000")
     if args.concurrency < 1 or args.concurrency > 6:
@@ -604,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.live:
             from sharp_tracker_live import collect_live_sources
             app_events, source_events, source_failures, live_request_count = collect_live_sources(
-                selected, previous, datetime.now(timezone.utc), args.lookahead_days,
+                selected, previous, datetime.now(timezone.utc),
                 args.max_requests, args.concurrency, args.debug,
             )
         else:
@@ -623,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError:
                     source_failures[sport] = "parse_error"
         now = datetime.now(timezone.utc)
-        payloads, issues = build_payloads(app_events, source_events, now, args.lookahead_days,
+        payloads, issues = build_payloads(app_events, source_events, now,
                                           args.include_historical, selected, previous,
                                           source_disabled=not args.live and args.source_events is None and args.source_dir is None,
                                           source_failures=source_failures)

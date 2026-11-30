@@ -103,15 +103,18 @@ indexes. If RTM Pro later surfaces an event without a corresponding game-odds
 index entry, this publisher will not discover that event until the event index
 contains it.
 
+The published event window is the next 7 days for NFL and CFB and the next 2
+days for every other sport.
+
 Base44 dispatches `.github/workflows/sharp-tracker-publish.yml` every 30
-minutes. GitHub Actions has no cron schedule; it accepts the Base44
-`workflow_dispatch` with live collection enabled. Manual dry runs and
-sport-specific refreshes remain available. The publisher writes normalized
-files under `sharp-tracker/v1/` (`index.json`, `nfl.json`, `cfb.json`,
+minutes. GitHub Actions has no cron schedule and always performs a live publish
+when Base44 sends `workflow_dispatch`. Manual sport-specific refreshes remain
+available. The publisher writes normalized files under `sharp-tracker/v1/`
+(`index.json`, `nfl.json`, `cfb.json`,
 `ncaab.json`, `nhl.json`, `mlb.json`, `wnba.json`, and `nba.json`) on the
 dedicated `sharp-tracker` data branch.
 
-Run the fixture suites with:
+Run the publisher test suites with:
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_sharp_tracker_*.py' -v

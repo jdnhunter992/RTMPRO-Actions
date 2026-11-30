@@ -1,12 +1,21 @@
 import unittest
+from datetime import datetime, timezone
 
 from scripts.sharp_tracker_live import (
-    parse_market_links, parse_market_page, parse_schedule, retry_wait,
+    event_is_in_window, parse_market_links, parse_market_page, parse_schedule, retry_wait,
     same_teams, team_keys,
 )
 
 
 class SharpTrackerLiveParserTests(unittest.TestCase):
+    def test_live_collection_uses_seven_day_nfl_cfb_and_two_day_other_windows(self):
+        now = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc)
+        self.assertTrue(event_is_in_window({"sport": "nfl", "commence_time": "2026-12-07T18:00:00Z"}, now))
+        self.assertTrue(event_is_in_window({"sport": "cfb", "commence_time": "2026-12-07T18:00:00Z"}, now))
+        self.assertTrue(event_is_in_window({"sport": "nba", "commence_time": "2026-12-02T18:00:00Z"}, now))
+        self.assertFalse(event_is_in_window({"sport": "nba", "commence_time": "2026-12-02T18:00:01Z"}, now))
+        self.assertFalse(event_is_in_window({"sport": "nhl", "commence_time": "2026-12-03T18:00:00Z"}, now))
+
     def test_schedule_cards_capture_source_route_teams_and_utc_start(self):
         html = '''
         <a href="/leagues/nfl/2026-12-01/bills-vs-jets">

@@ -8,21 +8,6 @@ on:
         required: true
         default: nfl,cfb,ncaab,nhl,mlb,wnba,nba
         type: string
-      lookahead_days:
-        description: Number of days of upcoming RTM events
-        required: true
-        default: "30"
-        type: string
-      live_collection:
-        description: Fetch authorized live Sharp Tracker pages
-        required: true
-        default: false
-        type: boolean
-      dry_run:
-        description: Validate and upload data without publishing the data branch
-        required: true
-        default: true
-        type: boolean
       max_requests:
         description: Maximum HTTP requests for this run
         required: true
@@ -47,46 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  fixture-dry-run:
-    if: ${{ !inputs.live_collection && inputs.dry_run }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - name: Check out publisher
-        uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Run Sharp Tracker fixture tests
-        run: python -m unittest discover -s tests -p 'test_sharp_tracker_*.py' -v
-
-      - name: Build dry-run files from empty schedule fixture
-        env:
-          SPORTS: ${{ inputs.sports }}
-          LOOKAHEAD_DAYS: ${{ inputs.lookahead_days }}
-          DEBUG: ${{ inputs.debug }}
-        run: |
-          set -euo pipefail
-          args=(--app-events tests/fixtures/rtm-events-empty.json \
-            --output-dir "$RUNNER_TEMP/sharp-tracker-dry-run" \
-            --sports "$SPORTS" --lookahead-days "$LOOKAHEAD_DAYS" --dry-run)
-          if [[ "$DEBUG" == "true" ]]; then args+=(--debug); fi
-          python scripts/publish_sharp_tracker.py "${args[@]}"
-
-      - name: Upload dry-run dataset and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: sharp-tracker-dry-run
-          path: ${{ runner.temp }}/sharp-tracker-dry-run/sharp-tracker
-          if-no-files-found: ignore
-          retention-days: 7
-
   live-collection:
-    if: ${{ inputs.live_collection }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -101,6 +47,10 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      - name: Run Sharp Tracker publisher tests
+        working-directory: action
+        run: python -m unittest discover -s tests -p 'test_sharp_tracker_*.py' -v
 
       - name: Restore the previous Sharp Tracker snapshot
         env:
@@ -117,15 +67,14 @@ jobs:
       - name: Collect, normalize, and validate live data
         env:
           SPORTS: ${{ inputs.sports }}
-          LOOKAHEAD_DAYS: ${{ inputs.lookahead_days }}
           MAX_REQUESTS: ${{ inputs.max_requests }}
           CONCURRENCY: ${{ inputs.concurrency }}
           DEBUG: ${{ inputs.debug }}
         run: |
           set -euo pipefail
           args=(--live --output-dir "$RUNNER_TEMP/sharp-tracker-output" \
-            --sports "$SPORTS" --lookahead-days "$LOOKAHEAD_DAYS" \
-            --max-requests "$MAX_REQUESTS" --concurrency "$CONCURRENCY")
+            --sports "$SPORTS" --max-requests "$MAX_REQUESTS" \
+            --concurrency "$CONCURRENCY")
           if [[ "$DEBUG" == "true" ]]; then args+=(--debug); fi
           python action/scripts/publish_sharp_tracker.py "${args[@]}"
 
@@ -139,21 +88,12 @@ jobs:
           retention-days: 14
 
       - name: Publish validated snapshot to the dedicated branch
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/sharp-tracker-output/sharp-tracker/v1/index.json"
+          mkdir -p data
           rm -rf data/sharp-tracker
           cp -a "$RUNNER_TEMP/sharp-tracker-output/sharp-tracker" data/sharp-tracker
           python action/scripts/snapshot_git.py publish --branch sharp-tracker --path sharp-tracker
-
-  invalid-publish-mode:
-    if: ${{ !inputs.live_collection && !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require live collection before publishing
-        run: |
-          echo 'Set live_collection=true before requesting a Sharp Tracker publish.'
-          exit 1

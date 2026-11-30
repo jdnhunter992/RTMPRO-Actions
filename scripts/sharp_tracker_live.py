@@ -264,7 +264,7 @@ def app_key(event: dict) -> str:
     return f"{event_sport(event)}:{event_key(event)}"
 
 
-def event_is_in_window(event: dict, now: datetime, lookahead_days: int) -> bool:
+def event_is_in_window(event: dict, now: datetime) -> bool:
     status = str(event.get("status") or "").lower()
     if any(word in status for word in ("final", "complete", "completed", "closed")):
         return False
@@ -273,7 +273,9 @@ def event_is_in_window(event: dict, now: datetime, lookahead_days: int) -> bool:
         return True
     if start < now and not any(word in status for word in ("live", "in progress", "in_progress", "in-progress")):
         return False
-    return start <= now + timedelta(days=lookahead_days)
+    sport = event_sport(event)
+    horizon_days = 7 if sport in {"nfl", "cfb"} else 2
+    return start <= now + timedelta(days=horizon_days)
 
 
 def request_html(url: str, budget: RequestBudget, stop_event: threading.Event,
@@ -657,12 +659,12 @@ def load_app_events(sports: set[str], budget: RequestBudget,
 
 
 def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str, dict],
-                         now: datetime, lookahead_days: int = 30, max_requests: int = 240,
+                         now: datetime, max_requests: int = 240,
                          concurrency: int = 4, debug: bool = False) -> tuple[list[dict], list[dict], dict[str, str], int]:
     budget = RequestBudget(max_requests)
     stop_event = threading.Event()
     app_events, schedule_failures = load_app_events(selected_sports, budget, previous_payloads)
-    eligible = [event for event in app_events if event_sport(event) in selected_sports and event_is_in_window(event, now, lookahead_days)]
+    eligible = [event for event in app_events if event_sport(event) in selected_sports and event_is_in_window(event, now)]
     previous_by_sport: dict[str, dict[str, dict]] = {}
     for sport, payload in previous_payloads.items():
         previous_by_sport[sport] = {str(event.get("event_id")): event for event in payload.get("events", []) if isinstance(event, dict)}
