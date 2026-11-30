@@ -599,6 +599,7 @@ def parse_market_page(html: str, market: str, first_team: str, second_team: str,
         "source_url": source_url,
         "source_updated_at": None,
         "fetched_at": fetched_at,
+        "graph_checked_at": fetched_at,
     }
     sharp = extract_initial_sharp(html)
     if sharp:
@@ -653,6 +654,11 @@ def refresh_interval(event: dict, prior_market: dict | None, now: datetime) -> t
 
 def market_due(event: dict, previous_market: dict | None, now: datetime) -> bool:
     if not previous_market:
+        return True
+    # One-time backfill for cached markets published before graph files were
+    # added. Persist graph_checked_at even when Juice Reel has no graph, so
+    # unsupported markets do not consume the live request budget every run.
+    if not isinstance(previous_market.get("graph"), dict) and not previous_market.get("graph_checked_at"):
         return True
     fetched = get_event_time({"commence_time": previous_market.get("fetched_at")})
     if fetched is None:

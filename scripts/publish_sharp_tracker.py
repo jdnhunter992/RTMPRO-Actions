@@ -227,7 +227,7 @@ def normalize_market(raw: Any, market_name: str, reversed_teams: bool, fetched_a
         raise ValueError(f"{market_name} has unknown status {status!r}")
     if status not in ("available", "stale", "insufficient_data", "parse_error"):
         result = empty_market(status)
-        for field in ("source_url", "source_updated_at", "fetched_at", "source_etag", "source_last_modified", "market_scope"):
+        for field in ("source_url", "source_updated_at", "fetched_at", "graph_checked_at", "source_etag", "source_last_modified", "market_scope"):
             if field in raw:
                 result[field] = raw[field]
         if market_name == "spread":
@@ -249,10 +249,10 @@ def normalize_market(raw: Any, market_name: str, reversed_teams: bool, fetched_a
             source_side = "home" if side == "away" else "away"
         result[side] = normalize_selection(raw.get(source_side), f"{market_name}.{source_side}")
     for field in ("source_differential", "sharp_bet_count", "mush_bet_count", "ranked_bet_count",
-                  "total_bet_count", "total_money_risked", "source_url", "source_updated_at", "fetched_at",
+                  "total_bet_count", "total_money_risked", "source_url", "source_updated_at", "fetched_at", "graph_checked_at",
                   "source_etag", "source_last_modified", "market_scope"):
         if field in raw:
-            result[field] = raw[field] if field in ("source_url", "source_updated_at", "fetched_at", "source_etag", "source_last_modified", "market_scope") else number_or_none(raw[field], f"{market_name}.{field}")
+            result[field] = raw[field] if field in ("source_url", "source_updated_at", "fetched_at", "graph_checked_at", "source_etag", "source_last_modified", "market_scope") else number_or_none(raw[field], f"{market_name}.{field}")
     if isinstance(raw.get("validation_errors"), list):
         result["validation_errors"] = [str(value) for value in raw["validation_errors"]]
     if market_name == "spread":
