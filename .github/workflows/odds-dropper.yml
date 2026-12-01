@@ -1,8 +1,6 @@
 name: Pinnacle Odds Dropper
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '*/10 * * * *'
 permissions:
   contents: write
 concurrency:
@@ -154,8 +152,8 @@ jobs:
                   previous = json.loads(path.read_text()) if path.exists() else {"snapshots":[]}
                   snapshots = previous["snapshots"]
                   current = event["markets"]
-                  if not snapshots or snapshots[-1]["markets"] != current:
-                      snapshots.append({"observed_at":stamp,"markets":current})
+                  # Record every successful fetch, even if all market values are unchanged.
+                  snapshots.append({"observed_at":stamp,"markets":current})
                   write(path, {**{k:v for k,v in event.items() if k!="markets"},"last_observed_at":stamp,"snapshots":snapshots})
               for path in hist.glob("*.json"):
                   if path.stem not in board:
