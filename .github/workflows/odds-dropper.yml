@@ -55,7 +55,10 @@ jobs:
                           raise RuntimeError(f"{path}: curl transport error {result.returncode}")
                       time.sleep(5 * (attempt + 1))
                       continue
-                  body, status = result.stdout.rsplit("\\n", 1)
+                  body, separator, status = result.stdout.rpartition("\n")
+                  if not separator or not re.fullmatch(r"\d{3}", status):
+                      raise RuntimeError(f"{path}: curl did not return a valid HTTP status")
+                  print(f"{path}: HTTP {status}", flush=True)
                   if status == "200":
                       data = json.loads(body)
                       if not isinstance(data, list) or any(not isinstance(x, dict) for x in data):
