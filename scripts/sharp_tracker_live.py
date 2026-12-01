@@ -36,7 +36,8 @@ MARKET_ALIASES = {
 # used for fuzzy or prefix-based matching.
 MASCOT_SUFFIXES = tuple(sorted({
     "Aggies", "Antelopes", "Aztecs", "Badgers", "Bearcats", "Bears", "Beavers", "Bison",
-    "Black Bears", "Blue Devils", "Blue Hens", "Blue Hose", "Blue Raiders", "Blazers", "Bobcats",
+    "Black Bears", "Blue Devils", "Blue Hens", "Fightin Blue Hens", "Fighting Blue Hens",
+    "Blue Hose", "Blue Raiders", "Blazers", "Bobcats", "Bulldogs", "Golden Panthers",
     "Boilermakers", "Broncos", "Bruins", "Bulls", "Buccaneers", "Cardinal", "Cardinals",
     "Catamounts", "Cavaliers", "Chanticleers", "Chippewas", "Colonels", "Commodores", "Cougars",
     "Cowboys", "Crimson Tide", "Cyclones", "Delta Devils", "Demons", "Demon Deacons", "Dukes",
@@ -53,6 +54,7 @@ MASCOT_SUFFIXES = tuple(sorted({
     "Tar Heels", "Terrapins", "Thundering Herd", "Tigers", "Tribe", "Trojans", "Utes", "Vaqueros",
     "Vikings", "Volunteers", "Warhawks", "Wildcats", "Wolf Pack", "Wolfpack", "Wolverines",
     "Yellow Jackets", "Zips", "Red Storm", "Golden Rams", "Pride", "Hoyas", "Mocs", "49ers",
+    "Runnin Utes", "Runnin Rebels",
 }))
 TEAM_ALIASES = {
     "app state": ("appalachian state",), "appalachian state": ("app state",),
@@ -66,17 +68,25 @@ TEAM_ALIASES = {
     "texas am cc": ("texas am corpus christi", "amcc"),
     "illinois chicago": ("uic",), "uic": ("illinois chicago",),
     "southern california": ("usc",),
+    "miami fl": ("miami",), "miami florida": ("miami",),
+    "liu brooklyn": ("liu", "long island", "long island university"),
 }
 NCAAB_TEAM_ALIAS_OVERRIDES = {
     "arkansas lr": "little rock", "arkansas little rock": "little rock", "ualr": "little rock",
     "uncg": "unc greensboro", "unc greensboro spartans": "unc greensboro",
     "uncw": "unc wilmington", "unc wilmington": "unc wilmington",
-    "nc state": "north carolina state", "nc st": "north carolina state", "ncsu": "north carolina state",
+    "nc state": "nc state", "nc st": "nc state", "ncsu": "nc state",
     "georgia st": "georgia state", "florida st": "florida state", "south carolina st": "south carolina state",
-    "jacksonville st": "jacksonville state", "middle tenn state": "middle tennessee state",
-    "iu indy": "iu indianapolis", "iupui": "iu indianapolis",
-    "umass lowell": "massachusetts lowell", "mass lowell": "massachusetts lowell",
-    "stephen austin": "stephen f austin", "university at albany": "albany",
+    "jacksonville st": "jacksonville state", "middle tenn state": "mtsu",
+    "iu indy": "iu indy", "iupui": "iu indy",
+    "umass lowell": "umass lowell", "mass lowell": "umass lowell",
+    "massachusetts lowell": "umass lowell",
+    "stephen austin": "stephen f austin", "university at albany": "ualb", "albany": "ualb",
+    "army west point": "army", "miami fl": "miami", "miami florida": "miami",
+    "new orleans": "lsu new orleans", "tennessee martin": "ut martin",
+    "long island": "liu", "long island university": "liu", "liu": "liu",
+    "detroit": "detroit mercy", "queens nc": "queens university",
+    "louisiana lafayette": "louisiana", "hawaii": "hawaii",
     "cal state northridge": "california state northridge", "csun": "california state northridge",
 }
 
@@ -205,7 +215,7 @@ def parse_page(html: str) -> PageParser:
 def normalize_team(value: Any) -> str:
     text = unicodedata.normalize("NFKD", str(value or ""))
     text = "".join(char for char in text if not unicodedata.combining(char))
-    text = text.lower().replace("&", " and ").replace("’", "'")
+    text = text.lower().replace("&", " and ").replace("’", "'").replace("'", "")
     text = re.sub(r"\bsaint\b", "st", text)
     text = re.sub(r"\bst\.?\b", "st", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
@@ -260,30 +270,38 @@ NCAAB_TEAM_ID_BY_ALIAS, NCAAB_MASCOT_SUFFIXES = build_ncaab_team_alias_index()
 
 
 def team_keys(value: Any, aliases: Iterable[Any] = (), sport: str = "") -> set[str]:
-    values = [value, *aliases]
     keys: set[str] = set()
-    for item in values:
-        name = normalize_team(item)
-        if not name:
+    mascot_suffixes = (*MASCOT_SUFFIXES, *NCAAB_MASCOT_SUFFIXES) if sport == "ncaab" else MASCOT_SUFFIXES
+    pending = [normalize_team(item) for item in (value, *aliases)]
+    visited: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if not name or name in visited:
             continue
-        if sport == "ncaab":
-            team_id = next((NCAAB_TEAM_ID_BY_ALIAS[key] for key in ncaab_alias_variants(item) if key in NCAAB_TEAM_ID_BY_ALIAS), None)
-            if team_id:
-                keys.add(f"ncaab:{team_id}")
+        visited.add(name)
         keys.add(name)
-        mascot_suffixes = (*MASCOT_SUFFIXES, *NCAAB_MASCOT_SUFFIXES) if sport == "ncaab" else MASCOT_SUFFIXES
+
+        variants = {name, re.sub(r"\bstate\b", "st", name), re.sub(r"\bst\b", "state", name)}
+        if sport == "ncaab":
+            variants.update(ncaab_alias_variants(name))
+        pending.extend(variant for variant in variants if variant and variant not in visited)
+        pending.extend(normalize_team(alias) for alias in TEAM_ALIASES.get(name, ()))
+
         for suffix in mascot_suffixes:
             suffix_key = normalize_team(suffix)
             if name.endswith(" " + suffix_key):
                 base = name[: -(len(suffix_key) + 1)].strip()
-                if base:
-                    keys.add(base)
-        for alias in TEAM_ALIASES.get(name, ()):
-            keys.add(normalize_team(alias))
-            if sport == "ncaab":
-                alias_id = next((NCAAB_TEAM_ID_BY_ALIAS[key] for key in ncaab_alias_variants(alias) if key in NCAAB_TEAM_ID_BY_ALIAS), None)
-                if alias_id:
-                    keys.add(f"ncaab:{alias_id}")
+                if base and base not in visited:
+                    pending.append(base)
+
+        if sport == "ncaab":
+            for variant in variants:
+                team_id = NCAAB_TEAM_ID_BY_ALIAS.get(variant)
+                if team_id:
+                    keys.add(f"ncaab:{team_id}")
+            alias_target = NCAAB_TEAM_ALIAS_OVERRIDES.get(name)
+            if alias_target:
+                pending.append(normalize_team(alias_target))
     return keys
 
 
@@ -546,17 +564,36 @@ def parse_schedule(html: str, league: str) -> list[dict]:
 
 def parse_market_links(html: str, event_url: str) -> dict[str, str]:
     parser = parse_page(html)
-    result: dict[str, str] = {}
+    candidates: dict[str, tuple[int, str]] = {}
     for anchor in parser.anchors:
         href = anchor.get("href") or ""
-        match = re.search(r"/(?:analysis|markets)/([^/?#]+)", urlparse(href).path)
+        path = urlparse(href).path
+        match = re.search(r"/(analysis|markets)/([^/?#]+)", path)
         if not match:
             continue
-        market = MARKET_ALIASES.get(match.group(1).lower())
+        route_type, slug = match.groups()
+        market = MARKET_ALIASES.get(slug.lower())
         source_url = urljoin(event_url, href)
-        if market and market not in result and urlparse(source_url).hostname == "www.juicereel.com":
-            result[market] = source_url
-    return result
+        if not market or urlparse(source_url).hostname != "www.juicereel.com":
+            continue
+
+        # `/markets/...` pages are sportsbook odds comparison pages. SharpMush
+        # splits and bettor percentile graphs live on `/analysis/...` pages.
+        # Event pages often list the odds URL first, then expose the analysis
+        # URL only from the default market page, so always prefer analysis when
+        # both routes are present for the same market.
+        priority = 2 if route_type == "analysis" else 1
+        current = candidates.get(market)
+        if current is None or priority > current[0]:
+            candidates[market] = (priority, source_url)
+    return {market: url for market, (_, url) in candidates.items()}
+
+
+def needs_analysis_navigation(links: dict[str, str]) -> bool:
+    """Whether the event page needs a follow-up to discover analysis links."""
+    if len(links) < 3:
+        return bool(links)
+    return any("/markets/" in urlparse(url).path for url in links.values())
 
 
 def _number(value: str) -> float | None:
@@ -765,6 +802,14 @@ def market_due(event: dict, previous_market: dict | None, now: datetime) -> bool
         except (ValueError, TypeError):
             return True
     return now - fetched >= refresh_interval(event, previous_market, now)
+
+
+def market_url_changed_to_analysis(previous_market: dict | None, current_url: str) -> bool:
+    """Immediately refresh data previously scraped from an odds-only route."""
+    previous_url = str((previous_market or {}).get("source_url") or "")
+    previous_path = urlparse(previous_url).path
+    current_path = urlparse(current_url).path
+    return "/markets/" in previous_path and "/analysis/" in current_path
 
 
 def cached_event_for(app_event: dict, previous: dict[str, dict]) -> dict | None:
@@ -1039,8 +1084,10 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
         event_url = str(event_sources[event_id].get("source_url") or "")
         links = parse_market_links(html or "", event_url)
         event_market_urls[event_id] = links
-        if links and len(links) < 3:
-            navigation_url = next(iter(links.values()))
+        if needs_analysis_navigation(links):
+            navigation_url = next((url for url in links.values() if "/analysis/" in urlparse(url).path), None)
+            if not navigation_url:
+                navigation_url = next(iter(links.values()))
             analysis_navigation_tasks.append((event_id, lambda url=navigation_url: request_html(url, budget, stop_event)))
 
     # The current Juice Reel event page often links only to its default market.
@@ -1071,7 +1118,7 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
         urls = event_market_urls.get(event_id, {})
         for market_name in ("moneyline", "spread", "total"):
             previous_market = old_markets.get(market_name) if isinstance(old_markets, dict) else None
-            if market_due(event, previous_market, now):
+            if market_due(event, previous_market, now) or market_url_changed_to_analysis(previous_market, urls.get(market_name, "")):
                 market_jobs.append((event_id, market_name, urls.get(market_name, ""), previous_market))
     # Nearest and never-fetched markets first; then preserve stable ordering.
     def priority(job: tuple[str, str, str, dict | None]) -> tuple[float, int]:

@@ -2,7 +2,8 @@ import unittest
 from datetime import datetime, timezone
 
 from scripts.sharp_tracker_live import (
-    event_is_in_window, parse_market_links, parse_market_page, parse_schedule, retry_wait,
+    event_is_in_window, market_url_changed_to_analysis, needs_analysis_navigation, parse_market_links,
+    parse_market_page, parse_schedule, retry_wait,
     same_teams, team_keys,
 )
 
@@ -43,6 +44,43 @@ class SharpTrackerLiveParserTests(unittest.TestCase):
         self.assertEqual(set(links), {"moneyline", "spread", "total"})
         self.assertIn("/analysis/point-spread", links["spread"])
         self.assertTrue(all(url.startswith("https://www.juicereel.com/") for url in links.values()))
+
+    def test_analysis_routes_win_over_sportsbook_market_routes(self):
+        html = '''
+        <a href="/leagues/nba/2026-12-01/hawks-vs-heat/markets/moneyline">Moneyline odds</a>
+        <a href="/leagues/nba/2026-12-01/hawks-vs-heat/markets/total-points">Total odds</a>
+        <a href="/leagues/nba/2026-12-01/hawks-vs-heat/analysis/moneyline">Moneyline analysis</a>
+        <a href="/leagues/nba/2026-12-01/hawks-vs-heat/analysis/point-spread">Spread analysis</a>
+        <a href="/leagues/nba/2026-12-01/hawks-vs-heat/analysis/total-points">Total analysis</a>
+        '''
+        links = parse_market_links(
+            html,
+            "https://www.juicereel.com/leagues/nba/2026-12-01/hawks-vs-heat",
+        )
+        self.assertEqual(links["moneyline"].rsplit("/", 1)[-1], "moneyline")
+        self.assertIn("/analysis/moneyline", links["moneyline"])
+        self.assertIn("/analysis/total-points", links["total"])
+
+    def test_event_page_with_three_links_still_navigates_when_two_are_odds_pages(self):
+        links = {
+            "moneyline": "https://www.juicereel.com/event/markets/moneyline",
+            "spread": "https://www.juicereel.com/event/analysis/point-spread",
+            "total": "https://www.juicereel.com/event/markets/total-points",
+        }
+        self.assertTrue(needs_analysis_navigation(links))
+        analysis_links = {key: value.replace("/markets/", "/analysis/") for key, value in links.items()}
+        self.assertFalse(needs_analysis_navigation(analysis_links))
+
+    def test_corrected_analysis_routes_refresh_cached_odds_only_data_immediately(self):
+        previous = {"source_url": "https://www.juicereel.com/event/markets/moneyline"}
+        self.assertTrue(market_url_changed_to_analysis(
+            previous,
+            "https://www.juicereel.com/event/analysis/moneyline",
+        ))
+        self.assertFalse(market_url_changed_to_analysis(
+            {"source_url": "https://www.juicereel.com/event/analysis/moneyline"},
+            "https://www.juicereel.com/event/analysis/moneyline",
+        ))
 
     def test_league_specific_market_names_map_to_the_three_full_game_markets(self):
         html = '''
@@ -167,6 +205,43 @@ class SharpTrackerLiveParserTests(unittest.TestCase):
             {"sport": "cfb", "home_team": "Appalachian State Mountaineers", "away_team": "UCF Knights"},
         ), (True, True))
         self.assertNotEqual(team_keys("Miami (OH)"), team_keys("Miami Hurricanes"))
+
+    def test_cfb_state_abbreviations_and_miami_florida_alias_match_without_false_pairings(self):
+        self.assertEqual(same_teams(
+            {"sport": "cfb", "home_team": "Wake Forest", "away_team": "Miami (FL)"},
+            {"sport": "ncaaf", "home_team": "Miami Hurricanes", "away_team": "Wake Forest Demon Deacons"},
+        ), (True, True))
+        self.assertEqual(same_teams(
+            {"sport": "cfb", "home_team": "San Diego St.", "away_team": "Boise St."},
+            {"sport": "ncaaf", "home_team": "Boise State Broncos", "away_team": "San Diego State Aztecs"},
+        ), (True, True))
+        self.assertEqual(same_teams(
+            {"sport": "cfb", "home_team": "Jacksonville State", "away_team": "Liberty"},
+            {"sport": "ncaaf", "home_team": "Jackson State Tigers", "away_team": "Liberty Flames"},
+        )[0], False)
+
+    def test_known_ncaab_display_name_variants_share_the_same_team_identity(self):
+        cases = [
+            ("University at Albany", "Albany Great Danes"),
+            ("NC St.", "North Carolina State Wolfpack"),
+            ("Miami (FL)", "Miami Hurricanes"),
+            ("LSU New Orleans", "New Orleans Privateers"),
+            ("Hawai'i", "Hawaii Rainbow Warriors"),
+            ("Army West Point", "Army Black Knights"),
+            ("IUPUI", "IU Indianapolis Jaguars"),
+            ("Massachusetts Lowell", "UMass Lowell River Hawks"),
+            ("Tennessee-Martin", "UT Martin Skyhawks"),
+            ("Queens NC", "Queens University Royals"),
+            ("Detroit", "Detroit Mercy Titans"),
+            ("FIU", "FIU Golden Panthers"),
+            ("Delaware", "Delaware Fightin' Blue Hens"),
+            ("LIU", "LIU Brooklyn Sharks"),
+            ("Utah", "Utah Runnin' Utes"),
+            ("UNLV", "UNLV Runnin' Rebels"),
+        ]
+        for app_name, source_name in cases:
+            with self.subTest(app_name=app_name, source_name=source_name):
+                self.assertTrue(team_keys(app_name, sport="ncaab") & team_keys(source_name, sport="ncaab"))
 
 
 if __name__ == "__main__":

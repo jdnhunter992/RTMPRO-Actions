@@ -8,12 +8,16 @@ import json
 import math
 import re
 import sys
-import unicodedata
 from email.utils import parsedate_to_datetime
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+try:
+    from .sharp_tracker_live import aliases_for_app as canonical_team_aliases, same_teams as canonical_same_teams
+except ImportError:  # Support direct execution from the scripts directory.
+    from sharp_tracker_live import aliases_for_app as canonical_team_aliases, same_teams as canonical_same_teams
 
 SPORTS = {
     "nfl": "nfl", "cfb": "ncaaf", "ncaab": "ncaab", "nhl": "nhl",
@@ -38,11 +42,6 @@ SOURCE_NAME = "Juice Reel"  # Attribution only; the publisher and dataset are Sh
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def norm(value: Any) -> str:
-    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", "", text)
 
 
 def read_json(path: Path) -> Any:
@@ -118,28 +117,9 @@ def utc_iso(value: Any) -> str | None:
     return parsed.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def team_aliases(event: dict, side: str) -> set[str]:
-    team = event.get(f"{side}_team") or event.get(f"{side}Team") or event.get(side)
-    values = {team}
-    values.add(event.get(f"{side}_abbr") or event.get(f"{side}Abbr"))
-    aliases = event.get("team_aliases") or event.get("aliases") or {}
-    if isinstance(aliases, dict):
-        side_aliases = aliases.get(side) or aliases.get(f"{side}_team") or []
-        values.update(side_aliases if isinstance(side_aliases, list) else [side_aliases])
-    side_aliases = event.get(f"{side}_aliases") or []
-    values.update(side_aliases if isinstance(side_aliases, list) else [side_aliases])
-    return {norm(value) for value in values if norm(value)}
-
-
 def same_teams(left: dict, right: dict) -> tuple[bool, bool]:
-    """Return (same matchup, reversed); aliases must be explicit, exact identities."""
-    la, lh = team_aliases(left, "away"), team_aliases(left, "home")
-    ra, rh = team_aliases(right, "away"), team_aliases(right, "home")
-    if la & ra and lh & rh:
-        return True, False
-    if la & rh and lh & ra:
-        return True, True
-    return False, False
+    """Use the live collector's exact sport-specific identity crosswalk."""
+    return canonical_same_teams(left, right)
 
 
 def match_source_event(app_event: dict, source_events: list[dict]) -> tuple[dict | None, bool, str]:
@@ -296,6 +276,30 @@ def make_event(app_event: dict, source: dict | None, reversed_teams: bool, match
     commence_time = utc_iso(event_time(app_event))
     home_abbr = app_event.get("home_abbr") or app_event.get("homeAbbr")
     away_abbr = app_event.get("away_abbr") or app_event.get("awayAbbr")
+    source_home_side = ("away" if reversed_teams else "home")
+    source_away_side = ("home" if reversed_teams else "away")
+    source_home_team = (source.get(f"{source_home_side}_team") or source.get(source_home_side)) if source else None
+    source_away_team = (source.get(f"{source_away_side}_team") or source.get(source_away_side)) if source else None
+
+    def aliases_for(side: str, app_team: Any, app_abbr: Any, source_team: Any,
+                    source_side: str) -> list[str]:
+        values = [app_team, app_abbr, *canonical_team_aliases(app_event, side), source_team]
+        if source:
+            values.extend(canonical_team_aliases(source, source_side))
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            if isinstance(value, dict):
+                value = value.get("displayName") or value.get("name") or value.get("abbreviation") or value.get("abbr")
+            label = str(value or "").strip()
+            key = re.sub(r"[^a-z0-9]+", "", label.casefold())
+            if label and key and key not in seen:
+                seen.add(key)
+                result.append(label)
+        return result
+
+    home_aliases = aliases_for("home", home, home_abbr, source_home_team, source_home_side)
+    away_aliases = aliases_for("away", away, away_abbr, source_away_team, source_away_side)
     markets: dict[str, dict] = {}
     for name in MARKETS:
         if source is None:
@@ -331,6 +335,10 @@ def make_event(app_event: dict, source: dict | None, reversed_teams: bool, match
         "league": SPORTS[sport],
         "home_team": home,
         "away_team": away,
+        "source_home_team": source_home_team,
+        "source_away_team": source_away_team,
+        "home_aliases": home_aliases,
+        "away_aliases": away_aliases,
         "home_abbr": home_abbr,
         "away_abbr": away_abbr,
         "commence_time": commence_time,

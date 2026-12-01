@@ -91,6 +91,19 @@ class SharpTrackerPublisherTests(unittest.TestCase):
         self.assertEqual(event["markets"]["moneyline"]["favored_selection"], "home")
         self.assertEqual(event["markets"]["spread"]["home_line"], 2.5)
 
+    def test_publisher_uses_college_team_crosswalk_and_publishes_side_aliases(self):
+        app = app_event("cfb", "cfb-1", away="Louisiana Tech", home="Georgia Southern",
+                        away_abbr="LT", home_abbr="GASO")
+        source = source_event("cfb", "src-cfb-1", away="Georgia Southern Eagles",
+                              home="Louisiana Tech Bulldogs")
+        matched, reversed_teams, method = match_source_event(app, [source])
+        self.assertIs(matched, source)
+        self.assertTrue(reversed_teams)
+        self.assertEqual(method, "team_time")
+        event = make_event(app, source, reversed_teams, method, STAMP)
+        self.assertIn("Georgia Southern Eagles", event["home_aliases"])
+        self.assertIn("Louisiana Tech Bulldogs", event["away_aliases"])
+
     def test_provider_event_id_resolves_mlb_doubleheader_and_neutral_site(self):
         app1 = app_event("mlb", "rtm-g1", "New York Yankees", "Boston Red Sox",
                          "2026-07-04T17:00:00Z", source_event_id="mlb-1", neutral_site=True)
