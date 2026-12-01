@@ -27,7 +27,7 @@ SPORTS = {
     'cfb': 'football_ncaaf',
 }
 PREFERRED_BOOKS = ['pinnacle', 'draftkings', 'fanduel', 'betmgm', 'caesars', 'betrivers', 'fanatics']
-KEEP_AFTER_HOURS = 72
+KEEP_AFTER_HOURS = 24
 MAX_HISTORY_DAYS = 30
 
 
@@ -608,7 +608,7 @@ def carry_recent_existing(root, sport, current_ids, index_rows):
         if not eid or eid in current_ids:
             continue
         start = parse_ts(row.get('commence_time'))
-        if start and now - start <= timedelta(hours=KEEP_AFTER_HOURS):
+        if start and now - start < timedelta(hours=KEEP_AFTER_HOURS):
             cache_path = root / 'game-odds' / sport / 'events' / f'{slug(eid)}.json'
             if cache_path.exists():
                 index_rows.append(row)
@@ -622,6 +622,11 @@ def main():
     card_games = []
     for sport, provider in SPORTS.items():
         events = fetch_current(provider, key)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=KEEP_AFTER_HOURS)
+        # Exclude expired events even when the upstream feed still returns them.
+        events = [event for event in events if isinstance(event, dict)
+                  and (start := parse_ts(event.get('commence_time'))) is not None
+                  and start > cutoff]
         index_rows = []
         bookmaker_keys = set()
         games_with_prices = set()
