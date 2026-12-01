@@ -81,7 +81,23 @@ jobs:
           test -s "$output_dir/NCAAB Dashboard/latest.json"
           test -d "$output_dir/game-odds"
           if [[ -s game-card-odds/v2/latest.json ]]; then
-            cp game-card-odds/v2/latest.json game-card-odds/v2/previous.json.tmp
+            python3 - <<'PY'
+          import json
+          from datetime import datetime, timezone, timedelta
+          from pathlib import Path
+          source = Path("game-card-odds/v2/latest.json")
+          payload = json.loads(source.read_text())
+          cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+          def keep(game):
+              value = game.get("gameTime") or game.get("start_time")
+              try:
+                  start = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                  return start.tzinfo is not None and start > cutoff
+              except (AttributeError, ValueError, TypeError):
+                  return False
+          payload["games"] = [game for game in payload["games"] if keep(game)]
+          Path("game-card-odds/v2/previous.json.tmp").write_text(json.dumps(payload, separators=(",", ":")))
+          PY
             mv game-card-odds/v2/previous.json.tmp game-card-odds/v2/previous.json
           fi
           rm -rf game-odds
