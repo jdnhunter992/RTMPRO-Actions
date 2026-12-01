@@ -34,36 +34,38 @@ jobs:
             git -C "$OUTPUT_DIR" clean -fdx
           fi
           python3 - <<'PY'
-          import os, json, re, time, urllib.request, urllib.error
+          import os, json, re, time, subprocess
           from pathlib import Path
           from datetime import datetime, timezone, timedelta
           root = Path(os.environ["OUTPUT_DIR"])
-          key = os.environ["PINNACLE_GUEST_API_KEY"]
+          key = os.environ["PINNACLE_GUEST_API_KEY"].strip()
           if not key:
               raise SystemExit("Missing PINNACLE_GUEST_API_KEY repository secret")
           base = "https://guest.api.arcadia.pinnacle.com/0.1/"
           now = datetime.now(timezone.utc)
           stamp = now.isoformat()
           def get(path):
-              req = urllib.request.Request(base + path, headers={"X-API-Key": key, "Accept": "application/json"})
               for attempt in range(3):
-                  try:
-                      with urllib.request.urlopen(req, timeout=25) as res:
-                          data = json.load(res)
+                  result = subprocess.run(["curl", "-sS", "--max-time", "25",
+                      "-w", "\\n%{http_code}", "-H", "X-API-Key: " + key,
+                      "-H", "Accept: application/json", base + path],
+                      capture_output=True, text=True)
+                  if result.returncode:
+                      if attempt == 2:
+                          raise RuntimeError(f"{path}: curl transport error {result.returncode}")
+                      time.sleep(5 * (attempt + 1))
+                      continue
+                  body, status = result.stdout.rsplit("\\n", 1)
+                  if status == "200":
+                      data = json.loads(body)
                       if not isinstance(data, list) or any(not isinstance(x, dict) for x in data):
                           raise ValueError("Unexpected response schema: " + path)
                       return data
-                  except urllib.error.HTTPError as exc:
-                      if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
-                          raise RuntimeError(f"{path}: HTTP {exc.code}") from None
-                      delay = exc.headers.get("Retry-After", "")
-                      if delay.isdigit() and int(delay) > 60:
-                          raise RuntimeError("Rate limited; retry on next scheduled run") from None
-                      time.sleep(max(5 * (attempt + 1), int(delay) if delay.isdigit() else 0))
-                  except (TimeoutError, urllib.error.URLError):
-                      if attempt == 2:
-                          raise
-                      time.sleep(5 * (attempt + 1))
+                  if status in ("401", "403"):
+                      raise RuntimeError(f"{path}: HTTP {status}; access denied from runner. Confirm provider permits this access.")
+                  if status not in ("500", "502", "503", "504") or attempt == 2:
+                      raise RuntimeError(f"{path}: HTTP {status}")
+                  time.sleep(5 * (attempt + 1))
           def norm(s):
               return re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
           def league_code(sport, name):
@@ -122,7 +124,7 @@ jobs:
                       continue
                   if typ != "moneyline" and any(prices[p]["line"] is None for p in required):
                       continue
-                  limits = [x.get("amount") for x in m.get("limits",[]) if x.get("type")=="maxRisk"]
+                  limits = [x.get("amount") for x in m.get("limits",[]) if x.get("type") in ("maxRiskStake", "maxRisk")]
                   limit = limits[0] if limits else None
                   code,event = index[eid]
                   if typ in event["markets"]:
@@ -135,7 +137,7 @@ jobs:
           if not count:
               raise SystemExit("No matching events; refusing to publish empty board")
           if not any(m["max_risk"] is not None for board in events.values() for e in board.values() for m in e["markets"].values()):
-              raise SystemExit("No maxRisk values in any market; refusing to publish")
+              raise SystemExit("No maxRiskStake values in any market; refusing to publish")
           def write(path, data):
               path.parent.mkdir(parents=True,exist_ok=True)
               path.write_text(json.dumps(data,separators=(",",":"),allow_nan=False)+"\n")
