@@ -1,0 +1,170 @@
+name: Pinnacle Odds Dropper
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: pinnacle-odds-dropper
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect and publish
+        env:
+          PINNACLE_GUEST_API_KEY: ${{ secrets.PINNACLE_GUEST_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OUTPUT_DIR="$RUNNER_TEMP/odds-dropper"
+          branch=Odds-Dropper
+          remote=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin "$branch"
+            old=$(git rev-parse FETCH_HEAD)
+            git worktree add --detach "$OUTPUT_DIR" "$old"
+          else
+            old=""
+            git worktree add --detach "$OUTPUT_DIR" HEAD
+            git -C "$OUTPUT_DIR" switch --orphan odds-dropper-local
+            git -C "$OUTPUT_DIR" clean -fdx
+          fi
+          python3 - <<'PY'
+          import os, json, re, time, urllib.request, urllib.error
+          from pathlib import Path
+          from datetime import datetime, timezone, timedelta
+          root = Path(os.environ["OUTPUT_DIR"])
+          key = os.environ["PINNACLE_GUEST_API_KEY"]
+          if not key:
+              raise SystemExit("Missing PINNACLE_GUEST_API_KEY repository secret")
+          base = "https://guest.api.arcadia.pinnacle.com/0.1/"
+          now = datetime.now(timezone.utc)
+          stamp = now.isoformat()
+          def get(path):
+              req = urllib.request.Request(base + path, headers={"X-API-Key": key, "Accept": "application/json"})
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=25) as res:
+                          data = json.load(res)
+                      if not isinstance(data, list) or any(not isinstance(x, dict) for x in data):
+                          raise ValueError("Unexpected response schema: " + path)
+                      return data
+                  except urllib.error.HTTPError as exc:
+                      if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                          raise RuntimeError(f"{path}: HTTP {exc.code}") from None
+                      delay = exc.headers.get("Retry-After", "")
+                      if delay.isdigit() and int(delay) > 60:
+                          raise RuntimeError("Rate limited; retry on next scheduled run") from None
+                      time.sleep(max(5 * (attempt + 1), int(delay) if delay.isdigit() else 0))
+                  except (TimeoutError, urllib.error.URLError):
+                      if attempt == 2:
+                          raise
+                      time.sleep(5 * (attempt + 1))
+          def norm(s):
+              return re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
+          def league_code(sport, name):
+              n = norm(name)
+              rules = {"football": {"nfl": ["nfl", "national football league"], "cfb": ["ncaa", "ncaaf", "college football", "ncaa football", "ncaa division i", "ncaa fbs"]},
+                       "basketball": {"nba": ["nba", "national basketball association"], "wnba": ["wnba", "women s national basketball association"], "ncaab": ["ncaa", "ncaab", "ncaa basketball", "college basketball", "ncaa men", "ncaa men s basketball", "ncaa division i"]},
+                       "baseball": {"mlb": ["mlb", "major league baseball"]},
+                       "hockey": {"nhl": ["nhl", "national hockey league"]}}
+              n = re.sub(r"^(usa|us|united states) ", "", n)
+              for code, aliases in rules[sport].items():
+                  if n in aliases:
+                      return code
+              return None
+          codes = ("nfl","cfb","ncaab","nhl","mlb","wnba","nba")
+          events = {c: {} for c in codes}
+          sports = get("sports")
+          names = {"football": {"football","american football"}, "basketball":{"basketball"}, "baseball":{"baseball"}, "hockey":{"hockey","ice hockey"}}
+          for family, aliases in names.items():
+              matches = [s for s in sports if norm(s.get("name")) in aliases]
+              if len(matches) != 1:
+                  raise ValueError(f"Cannot uniquely identify sport {family}")
+              sid = matches[0]["id"]
+              fixtures = get(f"sports/{sid}/matchups")
+              markets = get(f"sports/{sid}/markets/straight")
+              print(f"{family}: {len(fixtures)} matchups, {len(markets)} markets")
+              print("Observed leagues:", sorted({str((f.get("league") or {}).get("name","")) for f in fixtures}))
+              index = {}
+              for f in fixtures:
+                  league = f.get("league") or {}
+                  code = league_code(family, league.get("name",""))
+                  if not code or f.get("isLive") or f.get("type") not in (None,"matchup"):
+                      continue
+                  if f.get("parentId") or f.get("special"):
+                      continue
+                  start = f.get("startTime")
+                  if not start:
+                      continue
+                  if datetime.fromisoformat(start.replace("Z","+00:00")) <= now:
+                      continue
+                  teams = {p.get("alignment"):p.get("name") for p in f.get("participants",[]) if isinstance(p,dict)}
+                  if not teams.get("home") or not teams.get("away"):
+                      continue
+                  eid = str(f["id"])
+                  event = {"event_id":eid,"league_id":league.get("id"),"league":league.get("name"),"home_team":teams["home"],"away_team":teams["away"],"start_time":start,"markets":{}}
+                  index[eid] = (code,event)
+              for m in markets:
+                  eid = str(m.get("matchupId"))
+                  typ = m.get("type")
+                  if eid not in index or typ not in ("moneyline","spread","total") or m.get("period") != 0 or m.get("isAlternate") is not False:
+                      continue
+                  if m.get("status") not in (None,"open"):
+                      continue
+                  prices = {p["designation"]:{"odds":p.get("price"),"line":p.get("points")} for p in m.get("prices",[]) if "designation" in p}
+                  required = {"over","under"} if typ=="total" else {"home","away"}
+                  if not required.issubset(prices) or any(prices[p]["odds"] is None for p in required):
+                      continue
+                  if typ != "moneyline" and any(prices[p]["line"] is None for p in required):
+                      continue
+                  limits = [x.get("amount") for x in m.get("limits",[]) if x.get("type")=="maxRisk"]
+                  limit = limits[0] if limits else None
+                  code,event = index[eid]
+                  if typ in event["markets"]:
+                      raise ValueError(f"Multiple main {typ} markets for {eid}")
+                  event["markets"][typ] = {"max_risk":limit,"prices":prices}
+              for eid,(code,event) in index.items():
+                  if event["markets"]:
+                      events[code][eid]=event
+          count = sum(len(v) for v in events.values())
+          if not count:
+              raise SystemExit("No matching events; refusing to publish empty board")
+          if not any(m["max_risk"] is not None for board in events.values() for e in board.values() for m in e["markets"].values()):
+              raise SystemExit("No maxRisk values in any market; refusing to publish")
+          def write(path, data):
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_text(json.dumps(data,separators=(",",":"),allow_nan=False)+"\n")
+          manifest = {}
+          for code, board in events.items():
+              folder = root / "odds-dropper" / code
+              hist = folder / "history"
+              hist.mkdir(parents=True,exist_ok=True)
+              for eid,event in board.items():
+                  path = hist / (eid+".json")
+                  previous = json.loads(path.read_text()) if path.exists() else {"snapshots":[]}
+                  snapshots = previous["snapshots"]
+                  current = event["markets"]
+                  if not snapshots or snapshots[-1]["markets"] != current:
+                      snapshots.append({"observed_at":stamp,"markets":current})
+                  write(path, {**{k:v for k,v in event.items() if k!="markets"},"last_observed_at":stamp,"snapshots":snapshots})
+              for path in hist.glob("*.json"):
+                  if path.stem not in board:
+                      previous = json.loads(path.read_text())
+                      start = datetime.fromisoformat(previous["start_time"].replace("Z","+00:00"))
+                      if start < now-timedelta(days=7):
+                          path.unlink()
+              write(folder/"latest.json",{"sport":code,"observed_at":stamp,"events":list(board.values())})
+              manifest[code] = {"events":len(board),"markets":sum(len(e["markets"]) for e in board.values()),"missing_limits":sum(m["max_risk"] is None for e in board.values() for m in e["markets"].values()),"path":f"odds-dropper/{code}/latest.json"}
+              print(code, manifest[code])
+          write(root/"odds-dropper"/"index.json",{"source":"pinnacle_arcadia_guest","odds_format":"american","observed_at":stamp,"sports":manifest})
+          PY
+          cd "$OUTPUT_DIR"
+          git add --all
+          tree=$(git write-tree)
+          commit=$(printf 'Publish Pinnacle odds and limits\n' | git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$tree")
+          git push --force-with-lease="refs/heads/$branch:$old" origin "$commit:refs/heads/$branch"
