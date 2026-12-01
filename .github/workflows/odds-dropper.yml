@@ -161,7 +161,7 @@ jobs:
                   if path.stem not in board:
                       previous = json.loads(path.read_text())
                       start = datetime.fromisoformat(previous["start_time"].replace("Z","+00:00"))
-                      if start < now-timedelta(days=7):
+                      if start <= now-timedelta(days=1):
                           path.unlink()
               write(folder/"latest.json",{"sport":code,"observed_at":stamp,"events":list(board.values())})
               manifest[code] = {"events":len(board),"markets":sum(len(e["markets"]) for e in board.values()),"missing_limits":sum(m["max_risk"] is None for e in board.values() for m in e["markets"].values()),"path":f"odds-dropper/{code}/latest.json"}
