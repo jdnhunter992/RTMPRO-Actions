@@ -399,10 +399,21 @@ def validate_market(market: dict, name: str) -> list[str]:
             number = value.get(field)
             if number is not None and (not isinstance(number, (int, float)) or isinstance(number, bool) or not math.isfinite(number) or not -100 <= number <= 100):
                 errors.append(f"{name}.{side}.{field}: differential outside -100 to 100")
+    graph = market.get("graph") if isinstance(market.get("graph"), dict) else {}
+    graph_points = graph.get("all", {}).get("chart_points", []) if isinstance(graph.get("all"), dict) else []
+    graph_has_other_bets = False
+    for point in graph_points if isinstance(graph_points, list) else []:
+        if not isinstance(point, dict):
+            continue
+        for field in ("other_bets", "other_units_risked"):
+            try:
+                graph_has_other_bets |= float(point.get(field) or 0) > 0
+            except (TypeError, ValueError):
+                pass
     for field in ("sharp_pct", "mush_pct", "public_bet_pct", "money_pct"):
         a, b = market.get(SELECTIONS[name][0]), market.get(SELECTIONS[name][1])
         av, bv = (a or {}).get(field), (b or {}).get(field)
-        if status in ("available", "stale") and av is not None and bv is not None and abs(av + bv - 100) > 3.5:
+        if status in ("available", "stale") and av is not None and bv is not None and abs(av + bv - 100) > 3.5 and not graph_has_other_bets:
             errors.append(f"{name}.{field}: two-sided percentages sum to {av + bv}, outside rounding tolerance")
     return errors
 

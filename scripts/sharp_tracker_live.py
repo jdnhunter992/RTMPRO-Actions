@@ -14,6 +14,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.error import HTTPError, URLError
@@ -66,6 +67,23 @@ TEAM_ALIASES = {
     "illinois chicago": ("uic",), "uic": ("illinois chicago",),
     "southern california": ("usc",),
 }
+NCAAB_TEAM_ALIAS_OVERRIDES = {
+    "arkansas lr": "little rock", "arkansas little rock": "little rock", "ualr": "little rock",
+    "uncg": "unc greensboro", "unc greensboro spartans": "unc greensboro",
+    "uncw": "unc wilmington", "unc wilmington": "unc wilmington",
+    "nc state": "north carolina state", "nc st": "north carolina state", "ncsu": "north carolina state",
+    "georgia st": "georgia state", "florida st": "florida state", "south carolina st": "south carolina state",
+    "jacksonville st": "jacksonville state", "middle tenn state": "middle tennessee state",
+    "iu indy": "iu indianapolis", "iupui": "iu indianapolis",
+    "umass lowell": "massachusetts lowell", "mass lowell": "massachusetts lowell",
+    "stephen austin": "stephen f austin", "university at albany": "albany",
+    "cal state northridge": "california state northridge", "csun": "california state northridge",
+}
+
+try:
+    NCAAB_TEAM_DIRECTORY = json.loads(Path(__file__).with_name("ncaab_team_aliases.json").read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    NCAAB_TEAM_DIRECTORY = {"teams": []}
 
 
 class AccessRestricted(RuntimeError):
@@ -185,28 +203,87 @@ def parse_page(html: str) -> PageParser:
 
 
 def normalize_team(value: Any) -> str:
-    text = str(value or "").lower().replace("&", " and ").replace("’", "'")
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    text = text.lower().replace("&", " and ").replace("’", "'")
     text = re.sub(r"\bsaint\b", "st", text)
     text = re.sub(r"\bst\.?\b", "st", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     return " ".join(text.split())
 
 
-def team_keys(value: Any, aliases: Iterable[Any] = ()) -> set[str]:
+def ncaab_alias_variants(value: Any) -> set[str]:
+    key = normalize_team(value)
+    if not key:
+        return set()
+    variants = {key}
+    variants.add(re.sub(r"^(?:the|university at)\s+", "", key))
+    variants.update(re.sub(r"\bstate\b", "st", item) for item in tuple(variants))
+    variants.update(re.sub(r"\bst\b", "state", item) for item in tuple(variants))
+    return {item for item in variants if item}
+
+
+def build_ncaab_team_alias_index() -> tuple[dict[str, str], set[str]]:
+    index: dict[str, str] = {}
+    ambiguous: set[str] = set()
+
+    def add(alias: Any, team_id: str) -> None:
+        for key in ncaab_alias_variants(alias):
+            if key in ambiguous:
+                continue
+            prior = index.get(key)
+            if prior and prior != team_id:
+                index.pop(key, None)
+                ambiguous.add(key)
+            else:
+                index[key] = team_id
+
+    mascots: set[str] = set()
+    for team in NCAAB_TEAM_DIRECTORY.get("teams", []):
+        team_id = str(team.get("id") or "").strip()
+        if not team_id:
+            continue
+        for alias in team.get("aliases", []):
+            add(alias, team_id)
+        mascot = str(team.get("mascot") or "").strip()
+        if mascot:
+            mascots.add(mascot)
+
+    for alias, target in NCAAB_TEAM_ALIAS_OVERRIDES.items():
+        target_id = next((index[key] for key in ncaab_alias_variants(target) if key in index), None)
+        if target_id:
+            add(alias, target_id)
+    return index, mascots
+
+
+NCAAB_TEAM_ID_BY_ALIAS, NCAAB_MASCOT_SUFFIXES = build_ncaab_team_alias_index()
+
+
+def team_keys(value: Any, aliases: Iterable[Any] = (), sport: str = "") -> set[str]:
     values = [value, *aliases]
     keys: set[str] = set()
     for item in values:
         name = normalize_team(item)
         if not name:
             continue
+        if sport == "ncaab":
+            team_id = next((NCAAB_TEAM_ID_BY_ALIAS[key] for key in ncaab_alias_variants(item) if key in NCAAB_TEAM_ID_BY_ALIAS), None)
+            if team_id:
+                keys.add(f"ncaab:{team_id}")
         keys.add(name)
-        for suffix in MASCOT_SUFFIXES:
+        mascot_suffixes = (*MASCOT_SUFFIXES, *NCAAB_MASCOT_SUFFIXES) if sport == "ncaab" else MASCOT_SUFFIXES
+        for suffix in mascot_suffixes:
             suffix_key = normalize_team(suffix)
             if name.endswith(" " + suffix_key):
                 base = name[: -(len(suffix_key) + 1)].strip()
                 if base:
                     keys.add(base)
-        keys.update(TEAM_ALIASES.get(name, ()))
+        for alias in TEAM_ALIASES.get(name, ()):
+            keys.add(normalize_team(alias))
+            if sport == "ncaab":
+                alias_id = next((NCAAB_TEAM_ID_BY_ALIAS[key] for key in ncaab_alias_variants(alias) if key in NCAAB_TEAM_ID_BY_ALIAS), None)
+                if alias_id:
+                    keys.add(f"ncaab:{alias_id}")
     return keys
 
 
@@ -225,10 +302,11 @@ def aliases_for_app(event: dict, side: str) -> list[Any]:
 
 
 def same_teams(app_event: dict, source_event: dict) -> tuple[bool, bool]:
-    app_home = team_keys(app_event.get("home_team") or app_event.get("home"), aliases_for_app(app_event, "home"))
-    app_away = team_keys(app_event.get("away_team") or app_event.get("away"), aliases_for_app(app_event, "away"))
-    source_home = team_keys(source_event.get("home_team"))
-    source_away = team_keys(source_event.get("away_team"))
+    sport = event_sport(app_event) or event_sport(source_event)
+    app_home = team_keys(app_event.get("home_team") or app_event.get("home"), aliases_for_app(app_event, "home"), sport)
+    app_away = team_keys(app_event.get("away_team") or app_event.get("away"), aliases_for_app(app_event, "away"), sport)
+    source_home = team_keys(source_event.get("home_team"), sport=sport)
+    source_away = team_keys(source_event.get("away_team"), sport=sport)
     if app_home & source_home and app_away & source_away:
         return True, False
     if app_home & source_away and app_away & source_home:
@@ -514,12 +592,41 @@ def selection_key(label: str, first_team: str, second_team: str, market: str) ->
     return None
 
 
+def graph_payload(sharp: dict | None, first_team: str, second_team: str, fetched_at: str) -> dict | None:
+    if not sharp:
+        return None
+    graph_event_id = sharp.get("eventId")
+    try:
+        graph_event_id = int(graph_event_id)
+    except (TypeError, ValueError):
+        graph_event_id = str(graph_event_id) if graph_event_id is not None else None
+    return {
+        "schema_version": 1,
+        "source_event_id": graph_event_id,
+        "bet_key": sharp.get("betKey"),
+        "source_home_team": first_team,
+        "source_away_team": second_team,
+        "bet_value_options": sharp.get("betValueOptions") if isinstance(sharp.get("betValueOptions"), list) else [],
+        "all": normalize_graph_dataset(sharp, fetched_at),
+        "by_bet_value": {},
+    }
+
+
 def parse_market_page(html: str, market: str, first_team: str, second_team: str,
                       source_url: str, fetched_at: str, etag: str | None = None,
                       last_modified: str | None = None) -> dict:
     parser = parse_page(html)
+    graph = graph_payload(extract_initial_sharp(html), first_team, second_team, fetched_at)
     if "splits-title" not in parser.section_text:
-        return {"status": "parse_error", "source_url": source_url, "fetched_at": fetched_at}
+        result = {"status": "insufficient_data", "source_url": source_url,
+                  "fetched_at": fetched_at, "graph_checked_at": fetched_at}
+        if graph:
+            result["graph"] = graph
+        if etag:
+            result["source_etag"] = etag
+        if last_modified:
+            result["source_last_modified"] = last_modified
+        return result
     images = {**parser.section_images.get("splits-title", {}), **parser.section_images.get("sharpmush-title", {})}
     texts = {name: " ".join(values) for name, values in parser.section_text.items()}
     pairs: dict[str, dict[str, float]] = {}
@@ -562,6 +669,13 @@ def parse_market_page(html: str, market: str, first_team: str, second_team: str,
                 # part of the stable consumer contract yet.
                 pass
 
+    graph_points = graph.get("all", {}).get("chart_points", []) if isinstance(graph, dict) else []
+    has_other_bets = any(
+        (_number(str(point.get("other_bets") or "")) or 0) > 0
+        or (_number(str(point.get("other_units_risked") or "")) or 0) > 0
+        for point in graph_points if isinstance(point, dict)
+    )
+
     diff_label = next((label for label in images if label.startswith("SharpMush difference:")), "")
     source_diff = None
     favored = None
@@ -583,7 +697,7 @@ def parse_market_page(html: str, market: str, first_team: str, second_team: str,
     validation_errors = []
     for field in ("sharp_pct", "mush_pct", "public_bet_pct", "money_pct"):
         values = [fields[side][field] for side in sides]
-        if all(value is not None for value in values) and abs(sum(values) - 100) > 3.5:
+        if all(value is not None for value in values) and abs(sum(values) - 100) > 3.5 and not has_other_bets:
             validation_errors.append(f"{field}: two-sided source percentages sum to {sum(values):g}, outside rounding tolerance")
     result = {
         "status": "parse_error" if validation_errors else ("available" if available else "insufficient_data"),
@@ -601,24 +715,8 @@ def parse_market_page(html: str, market: str, first_team: str, second_team: str,
         "fetched_at": fetched_at,
         "graph_checked_at": fetched_at,
     }
-    sharp = extract_initial_sharp(html)
-    if sharp:
-        graph_event_id = sharp.get("eventId")
-        try:
-            graph_event_id = int(graph_event_id)
-        except (TypeError, ValueError):
-            graph_event_id = str(graph_event_id) if graph_event_id is not None else None
-        options = sharp.get("betValueOptions") if isinstance(sharp.get("betValueOptions"), list) else []
-        result["graph"] = {
-            "schema_version": 1,
-            "source_event_id": graph_event_id,
-            "bet_key": sharp.get("betKey"),
-            "source_home_team": first_team,
-            "source_away_team": second_team,
-            "bet_value_options": options,
-            "all": normalize_graph_dataset(sharp, fetched_at),
-            "by_bet_value": {},
-        }
+    if graph:
+        result["graph"] = graph
     if validation_errors:
         result["validation_errors"] = validation_errors
     if etag:
