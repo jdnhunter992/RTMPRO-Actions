@@ -1,0 +1,11 @@
+{
+  "generated_at": "2026-12-05T23:02:41Z",
+  "issues": [
+    "unmatched: sport=cfb event_id=923274 away=Northern Arizona home=South Dakota",
+    "unmatched: sport=cfb event_id=129958 away=Navy home=Army",
+    "unmatched: sport=ncaab event_id=955700 away=UC San Diego home=UC Irvine",
+    "unmatched: sport=ncaab event_id=987576 away=California San Diego home=Cal Irvine",
+    "unmatched: sport=ncaab event_id=988180 away=Colorado State home=Colorado State",
+    "unmatched: sport=ncaab event_id=967927 away=Fairfield home=Merrimack"
+  ]
+}
