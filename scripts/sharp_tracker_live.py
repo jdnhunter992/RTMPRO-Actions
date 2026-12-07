@@ -1005,10 +1005,20 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
             event_market_urls[event_id] = market_urls
             event_sources[event_id] = event_source
             matched_apps[event_id] = (event_source, reversed_teams)
-            for market_name in ("moneyline", "spread", "total"):
-                old_market = cached_markets.get(market_name) if isinstance(cached_markets, dict) else None
-                if market_due(app_event, old_market, now):
-                    due_markets.append((event_id, market_name, market_urls.get(market_name, ""), old_market))
+            # Older published snapshots can cache odds-comparison URLs for
+            # moneyline/total instead of the `/analysis/` pages that contain
+            # SharpMush splits. Rediscover these routes immediately so the
+            # stale URLs are migrated before refreshing market data.
+            has_odds_only_market_urls = any(
+                "/markets/" in urlparse(url).path for url in market_urls.values()
+            )
+            if has_odds_only_market_urls:
+                due_markets.append((event_id, "__discover__", str(event_source.get("source_url") or ""), None))
+            else:
+                for market_name in ("moneyline", "spread", "total"):
+                    old_market = cached_markets.get(market_name) if isinstance(cached_markets, dict) else None
+                    if market_due(app_event, old_market, now):
+                        due_markets.append((event_id, market_name, market_urls.get(market_name, ""), old_market))
         else:
             event_source = cached
             market_urls = {}
@@ -1028,8 +1038,9 @@ def collect_live_sources(selected_sports: set[str], previous_payloads: dict[str,
         ) and not any(item[0] == event_id and item[1] == "__discover__" for item in due_markets):
             due_markets.append((event_id, "__discover__", str(event_sources[event_id].get("source_url") or ""), None))
 
-    # Read event detail pages only when their market URLs are absent. Analysis
-    # paths are discovered from the page rather than assumed from a URL template.
+    # Read event pages when market URLs are absent or cached odds-only URLs
+    # need to be migrated. Analysis paths are discovered from the page rather
+    # than assumed from a URL template.
     discovery_events = {}
     for event_id, name, url, _ in due_markets:
         if name == "__discover__" and url:
