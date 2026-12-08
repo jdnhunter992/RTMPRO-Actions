@@ -900,6 +900,7 @@ def build_team_profiles(team_rows):
                 'opponentTwoPointPct': rate((opp_fgm - opp_three_m) if opp_fgm is not None and opp_three_m is not None else None, (opp_fga - opp_three_a) if opp_fga is not None and opp_three_a is not None else None),
                 'opponentThreePointPct': rate(opp_three_m, opp_three_a),
                 'opponentThreePointAttemptRate': rate(opp_three_a, opp_fga),
+                'opponentFreeThrowsAttempted': per_game(opp_fta, opp_gp),
                 'opponentFreeThrowPct': rate(opp_ftm, opp_fta),
                 'opponentFreeThrowRate': rate(opp_fta, opp_fga),
                 'opponentEffectiveFgPct': rate((opp_fgm + 0.5 * opp_three_m) if opp_fgm is not None and opp_three_m is not None else None, opp_fga),
@@ -929,7 +930,7 @@ def build_team_profiles(team_rows):
     lower_metrics = {
         'turnovers', 'turnoverPct', 'pointsAllowedPerGame', 'defensiveRating', 'opponentFieldGoalPct',
         'opponentTwoPointPct', 'opponentThreePointPct', 'opponentThreePointAttemptRate',
-        'opponentFreeThrowPct', 'opponentFreeThrowRate', 'opponentEffectiveFgPct',
+        'opponentFreeThrowsAttempted', 'opponentFreeThrowPct', 'opponentFreeThrowRate', 'opponentEffectiveFgPct',
         'opponentTrueShootingPct', 'offensiveReboundsAllowed', 'fouls', 'pointsInPaintAllowed',
         'fastBreakPointsAllowed', 'pointsAllowedOffTurnovers', 'opponentAssists',
         'opponentTotalRebounds', 'opponentDefensiveRebounds',
