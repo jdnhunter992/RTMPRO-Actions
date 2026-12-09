@@ -14,6 +14,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
@@ -406,6 +407,12 @@ class AdvancedTableParser(HTMLParser):
         elif self.in_table and self.in_row and tag in ("td", "th"):
             self.stat_name = attributes.get("data-stat")
             self.cell_text = []
+        elif self.in_table and self.in_row and tag == "a" and self.stat_name in ("player", "name_display"):
+            href = attributes.get("href")
+            if href and href.startswith("/players/"):
+                self.row["player_url"] = urllib.parse.urljoin(
+                    "https://www.basketball-reference.com", href
+                )
 
     def handle_data(self, data):
         if self.stat_name:
@@ -417,7 +424,12 @@ class AdvancedTableParser(HTMLParser):
             self.stat_name = None
             self.cell_text = []
         elif tag == "tr" and self.in_table and self.in_row:
-            if self.row.get("player") or self.row.get("name_display"):
+            year_label = str(self.row.get("year_id") or "").strip().casefold()
+            if (
+                self.row.get("player")
+                or self.row.get("name_display")
+                or year_label in {"82 game avg", "82 game average"}
+            ):
                 self.rows.append(self.row)
             self.in_row = False
         elif tag == "table" and self.in_table:
@@ -477,6 +489,7 @@ def player_metrics(rows: list[dict[str, str]]) -> tuple[dict[str, list[dict]], d
             "usg_pct": number(row.get("usg_pct")),
             "obpm": number(row.get("obpm")),
             "dbpm": number(row.get("dbpm")),
+            "player_url": row.get("player_url"),
         })
 
     # Rank one season profile per player. Use Basketball-Reference's TOT row for
@@ -600,13 +613,122 @@ def fetch_advanced_stats(url: str) -> tuple[list[dict[str, str]], str]:
         ) from error
 
 
+def parse_82_game_average_advanced_row(html: str) -> dict[str, float] | None:
+    rows = parse_advanced_table(html)
+    row = next(
+        (
+            candidate for candidate in rows
+            if str(candidate.get("year_id") or "").strip().casefold()
+            in {"82 game avg", "82 game average"}
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    obpm = number(row.get("obpm"))
+    dbpm = number(row.get("dbpm"))
+    if obpm is None or dbpm is None:
+        return None
+    return {"obpm": obpm, "dbpm": dbpm}
+
+
+def fetch_player_82_game_average(player_url: str) -> dict:
+    headers = {
+        "Accept": "text/html,application/xhtml+xml",
+        "Referer": "https://www.basketball-reference.com/",
+    }
+    direct_error = None
+    try:
+        html = request_bytes(player_url, headers=headers, attempts=1, timeout=18).decode("utf-8", errors="replace")
+        metrics = parse_82_game_average_advanced_row(html)
+        if metrics:
+            return {**metrics, "fetch_method": "direct", "status": "matched", "error": None}
+        return {
+            "obpm": None,
+            "dbpm": None,
+            "fetch_method": "direct",
+            "status": "missing_82_game_avg_row",
+            "error": "Basketball-Reference player page had no complete 82 Game Avg OBPM/DBPM row",
+        }
+    except Exception as error:
+        direct_error = str(error)[:300]
+
+    try:
+        html = fetch_browserless_page(player_url)
+        metrics = parse_82_game_average_advanced_row(html)
+        if metrics:
+            return {**metrics, "fetch_method": "browserless", "status": "matched", "error": None}
+        return {
+            "obpm": None,
+            "dbpm": None,
+            "fetch_method": "browserless",
+            "status": "missing_82_game_avg_row",
+            "error": "Basketball-Reference player page had no complete 82 Game Avg OBPM/DBPM row",
+        }
+    except Exception as error:
+        return {
+            "obpm": None,
+            "dbpm": None,
+            "fetch_method": "unavailable",
+            "status": "source_unavailable",
+            "error": (
+                f"Direct player-page fetch failed ({direct_error}); "
+                f"Browserless fallback failed ({str(error)[:250]})"
+            )[:500],
+        }
+
+
+def fetch_injured_player_82_game_averages(
+    players: list[dict],
+    grouped: dict[str, list[dict]] | None,
+) -> dict[str, dict]:
+    results = {}
+    targets = {}
+    for player in players:
+        key = player["_lookup_name"]
+        profile = selected_profile_metrics(grouped or {}, key)
+        player_url = profile.get("player_url") if profile else None
+        if player_url:
+            targets.setdefault(key, player_url)
+        else:
+            results[key] = {
+                "obpm": None,
+                "dbpm": None,
+                "fetch_method": "not_found",
+                "status": "no_player_page_link",
+                "error": "No Basketball-Reference player page link was found in the season player list",
+            }
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = {
+            executor.submit(fetch_player_82_game_average, url): key
+            for key, url in targets.items()
+        }
+        for future in as_completed(futures):
+            key = futures[future]
+            try:
+                results[key] = future.result()
+            except Exception as error:
+                results[key] = {
+                    "obpm": None,
+                    "dbpm": None,
+                    "fetch_method": "unavailable",
+                    "status": "source_unavailable",
+                    "error": str(error)[:500],
+                }
+
+    return results
+
+
 def attach_metrics(
     players: list[dict],
     grouped: dict[str, list[dict]] | None,
     stats_available: bool,
+    player_82_metrics: dict[str, dict],
 ) -> None:
     for player in players:
         metrics = selected_profile_metrics(grouped or {}, player["_lookup_name"])
+        bpm_metrics = player_82_metrics.get(player["_lookup_name"]) or {}
         if not stats_available:
             match_status = "source_unavailable"
         elif metrics is None:
@@ -615,16 +737,21 @@ def attach_metrics(
             values = (
                 metrics["minutes_per_game"],
                 metrics["usg_pct"],
-                metrics["obpm"],
-                metrics["dbpm"],
+                bpm_metrics.get("obpm"),
+                bpm_metrics.get("dbpm"),
                 *(metrics.get(f"{field}_rank") for field in PLAYER_METRIC_FIELDS),
             )
             match_status = "matched" if all(value is not None for value in values) else "partial"
         player.update({
             "minutes_per_game": metrics["minutes_per_game"] if metrics else None,
             "usg_pct": metrics["usg_pct"] if metrics else None,
-            "obpm": metrics["obpm"] if metrics else None,
-            "dbpm": metrics["dbpm"] if metrics else None,
+            "obpm": bpm_metrics.get("obpm"),
+            "dbpm": bpm_metrics.get("dbpm"),
+            "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row" if bpm_metrics.get("status") == "matched" else None,
+            "bpm_metrics_status": bpm_metrics.get("status", "no_player_page_link"),
+            "bpm_metrics_fetch_method": bpm_metrics.get("fetch_method"),
+            "bpm_metrics_error": bpm_metrics.get("error"),
+            "basketball_reference_player_url": metrics.get("player_url") if metrics else None,
             **{
                 f"{field}_rank": metrics.get(f"{field}_rank") if metrics else None
                 for field in PLAYER_METRIC_FIELDS
@@ -658,14 +785,24 @@ def main() -> None:
     stats_method = "unavailable"
     grouped = None
     rank_populations = {field: 0 for field in PLAYER_METRIC_FIELDS}
+    player_82_metrics = {}
     try:
         rows, stats_method = fetch_advanced_stats(bref_url)
         grouped, rank_populations = player_metrics(rows)
+        player_82_metrics = fetch_injured_player_82_game_averages(players, grouped)
     except Exception as error:
         stats_error = str(error)[:500]
         print("WARN Basketball-Reference metrics unavailable: " + stats_error)
 
-    attach_metrics(players, grouped, grouped is not None)
+    attach_metrics(players, grouped, grouped is not None, player_82_metrics)
+    bpm_status_counts = defaultdict(int)
+    for player in players:
+        bpm_status_counts[player.get("bpm_metrics_status") or "unknown"] += 1
+    if bpm_status_counts.get("matched", 0) < len(players):
+        print(
+            "WARN Basketball-Reference 82 Game Avg OBPM/DBPM coverage: "
+            + json.dumps(dict(bpm_status_counts), sort_keys=True)
+        )
     for player in players:
         player["reason"] = player.get("reason") or None
     players.sort(key=lambda row: (row["team_abbreviation"], row["player_name"].casefold()))
@@ -721,17 +858,23 @@ def main() -> None:
             "index_url": page_url,
         },
         "player_metrics": {
-            "source": "Basketball-Reference advanced table",
+            "source": "Basketball-Reference player Advanced table 82 Game Avg row for OBPM/DBPM; season Advanced table for MPG/USG% and ranks",
             "source_url": bref_url,
+            "bpm_source": "Each injured player's Basketball-Reference profile, Advanced table, 82 Game Avg row",
             "season_end_year": end,
             "fetch_method": stats_method,
+            "player_page_fetch_method_counts": dict(
+                (method, sum(1 for player in players if player.get("bpm_metrics_fetch_method") == method))
+                for method in sorted({player.get("bpm_metrics_fetch_method") for player in players if player.get("bpm_metrics_fetch_method")})
+            ),
+            "bpm_82_game_average_status_counts": dict(bpm_status_counts),
             # `available` means a usable source table was retrieved. It does not
             # imply that every injury-report player has a row in that table.
             "available": grouped is not None,
             "all_players_matched": matched == len(players),
             "coverage_status": coverage_status,
             "coverage": metric_coverage,
-            "rank_method": "Competition rank; 1 is highest, ties share rank; one season row per player",
+            "rank_method": "Competition rank; 1 is highest, ties share rank; one season row per player from the season Advanced table",
             "rank_population": rank_populations,
             "error": stats_error,
             "fields": {
@@ -739,10 +882,10 @@ def main() -> None:
                 "minutes_per_game_rank": "Rank by minutes per game among all unique players on the season page",
                 "usg_pct": "Basketball-Reference USG%",
                 "usg_pct_rank": "Rank by USG% among all unique players on the season page",
-                "obpm": "Basketball-Reference OBPM",
-                "obpm_rank": "Rank by OBPM among all unique players on the season page",
-                "dbpm": "Basketball-Reference DBPM",
-                "dbpm_rank": "Rank by DBPM among all unique players on the season page",
+                "obpm": "Basketball-Reference player Advanced table, 82 Game Avg row OBPM",
+                "obpm_rank": "Rank by OBPM among all unique players on the season Advanced table",
+                "dbpm": "Basketball-Reference player Advanced table, 82 Game Avg row DBPM",
+                "dbpm_rank": "Rank by DBPM among all unique players on the season Advanced table",
             },
         },
         "team_count": len(teams),
