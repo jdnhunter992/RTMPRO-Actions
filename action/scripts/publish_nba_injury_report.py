@@ -14,7 +14,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from email.utils import parsedate_to_datetime
 from collections import defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
@@ -45,6 +45,10 @@ MATCHUP_PATTERN = re.compile(r"\b(?P<away>[A-Z]{2,3})\s*@\s*(?P<home>[A-Z]{2,3})
 GAME_DATE_PATTERN = re.compile(r"\b(?P<date>\d{1,2}/\d{1,2}/\d{4})\b")
 GAME_TIME_PATTERN = re.compile(r"\b(?P<time>\d{1,2}:\d{2})\s*\(ET\)")
 PLAYER_METRIC_FIELDS = ("minutes_per_game", "usg_pct", "obpm", "dbpm")
+BREF_MIN_REQUEST_INTERVAL = 5.0  # At most 12 request starts/minute per publisher.
+BREF_DEFAULT_BLOCK_SECONDS = 24 * 60 * 60
+_bref_last_request = None
+_bref_blocked_until = 0.0
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
 TEAM_NAMES = {
@@ -99,6 +103,36 @@ def season_for_date(today: dt.date) -> tuple[int, int, str]:
     return start, end, f"{start}-{end % 100:02d}"
 
 
+class BRefAccessLimited(RuntimeError):
+    """The provider or its authorized fetch transport has refused access."""
+
+
+def wait_for_bref_request() -> None:
+    global _bref_last_request
+    if time.time() < _bref_blocked_until:
+        raise BRefAccessLimited("Basketball-Reference access paused until " +
+                                dt.datetime.fromtimestamp(_bref_blocked_until, ET).isoformat())
+    if _bref_last_request is not None:
+        time.sleep(max(0.0, BREF_MIN_REQUEST_INTERVAL - (time.monotonic() - _bref_last_request)))
+    _bref_last_request = time.monotonic()
+
+
+def block_bref(status: int, retry_after=None) -> None:
+    global _bref_blocked_until
+    seconds = BREF_DEFAULT_BLOCK_SECONDS
+    if retry_after:
+        try:
+            seconds = max(BREF_MIN_REQUEST_INTERVAL, float(retry_after))
+        except (ValueError, TypeError):
+            try:
+                seconds = max(BREF_MIN_REQUEST_INTERVAL, parsedate_to_datetime(retry_after).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError):
+                pass
+    _bref_blocked_until = max(_bref_blocked_until, time.time() + seconds)
+    raise BRefAccessLimited(f"HTTP {status}: Basketball-Reference access paused until " +
+                            dt.datetime.fromtimestamp(_bref_blocked_until, ET).isoformat())
+
+
 def request_bytes(url: str, *, headers: dict[str, str] | None = None, attempts: int = 4, timeout: int = 45) -> bytes:
     last_error = None
     request_headers = {
@@ -108,7 +142,10 @@ def request_bytes(url: str, *, headers: dict[str, str] | None = None, attempts: 
     }
     if headers:
         request_headers.update(headers)
+    is_bref = urllib.parse.urlsplit(url).hostname in {"www.basketball-reference.com", "basketball-reference.com"}
     for attempt in range(attempts):
+        if is_bref:
+            wait_for_bref_request()
         request = urllib.request.Request(url, headers=request_headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -116,6 +153,8 @@ def request_bytes(url: str, *, headers: dict[str, str] | None = None, attempts: 
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as error:
             last_error = error
             status = getattr(error, "code", None)
+            if is_bref and status in (403, 429):
+                block_bref(status, error.headers.get("Retry-After") if error.headers else None)
             if status is not None and status not in (403, 408, 425, 429) and status < 500:
                 break
             if attempt + 1 < attempts:
@@ -567,10 +606,13 @@ export default async ({ page, context }) => {
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
     )
+    wait_for_bref_request()
     try:
         with urllib.request.urlopen(request, timeout=90) as response:
             result = json.loads(response.read())
     except urllib.error.HTTPError as error:
+        if error.code in (403, 429):
+            block_bref(error.code, error.headers.get("Retry-After") if error.headers else None)
         detail = error.read(1000).decode("utf-8", errors="replace").replace(token, "[redacted]")
         raise RuntimeError(f"Browserless function request failed with HTTP {error.code}: {detail}") from None
     except Exception as error:
@@ -581,6 +623,8 @@ export default async ({ page, context }) => {
     if not isinstance(result_data, dict):
         raise RuntimeError("Browserless returned an unexpected response shape")
     status = result_data.get("status")
+    if status in (403, 429):
+        block_bref(status)
     if status != 200:
         raise RuntimeError(f"Browserless navigation to Basketball-Reference returned HTTP {status}")
     return str(result_data.get("body") or "")
@@ -597,6 +641,8 @@ def fetch_advanced_stats(url: str) -> tuple[list[dict[str, str]], str]:
         if rows:
             return rows, "direct"
         direct_error = "direct request returned no advanced table"
+    except BRefAccessLimited:
+        raise
     except Exception as error:
         direct_error = str(error)[:300]
 
@@ -606,6 +652,8 @@ def fetch_advanced_stats(url: str) -> tuple[list[dict[str, str]], str]:
         if rows:
             return rows, "browserless"
         raise RuntimeError("Browserless response contained no advanced table")
+    except BRefAccessLimited:
+        raise
     except Exception as error:
         raise RuntimeError(
             f"Basketball-Reference direct fetch failed ({direct_error}); "
@@ -650,6 +698,8 @@ def fetch_player_82_game_average(player_url: str) -> dict:
             "status": "missing_82_game_avg_row",
             "error": "Basketball-Reference player page had no complete 82 Game Avg OBPM/DBPM row",
         }
+    except BRefAccessLimited:
+        raise
     except Exception as error:
         direct_error = str(error)[:300]
 
@@ -665,6 +715,8 @@ def fetch_player_82_game_average(player_url: str) -> dict:
             "status": "missing_82_game_avg_row",
             "error": "Basketball-Reference player page had no complete 82 Game Avg OBPM/DBPM row",
         }
+    except BRefAccessLimited:
+        raise
     except Exception as error:
         return {
             "obpm": None,
@@ -678,9 +730,44 @@ def fetch_player_82_game_average(player_url: str) -> dict:
         }
 
 
+def load_bpm_daily_cache(path: Path, today: str) -> dict:
+    """Restore only today's successful career BPM pairs from the prior snapshot."""
+    global _bref_blocked_until
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        metadata = previous.get("player_metrics") or {}
+        persisted = metadata.get("bpm_daily_cache") or {}
+        _bref_blocked_until = max(0.0, float(persisted.get("blocked_until_epoch") or 0))
+        if persisted.get("date_et") == today:
+            return {
+                key: value for key, value in (persisted.get("entries") or {}).items()
+                if isinstance(value, dict) and value.get("player_url")
+                and number(value.get("obpm")) is not None
+                and number(value.get("dbpm")) is not None
+            }
+        # One-time migration: the older snapshot did not record fetch dates.
+        # Its same-day report date is the best available proxy for this run.
+        if not persisted and (previous.get("report") or {}).get("report_date") == today:
+            return {
+                normalize_lookup_name(p["player_name"]): {
+                    "player_url": p["basketball_reference_player_url"],
+                    "obpm": p["obpm"], "dbpm": p["dbpm"],
+                }
+                for p in previous.get("players", [])
+                if p.get("bpm_metrics_status") == "matched"
+                and p.get("basketball_reference_player_url")
+                and number(p.get("obpm")) is not None
+                and number(p.get("dbpm")) is not None
+            }
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as error:
+        print(f"WARN Unable to restore daily BPM cache: {error}")
+    return {}
+
+
 def fetch_injured_player_82_game_averages(
     players: list[dict],
     grouped: dict[str, list[dict]] | None,
+    cache: dict,
 ) -> dict[str, dict]:
     results = {}
     targets = {}
@@ -688,7 +775,13 @@ def fetch_injured_player_82_game_averages(
         key = player["_lookup_name"]
         profile = selected_profile_metrics(grouped or {}, key)
         player_url = profile.get("player_url") if profile else None
-        if player_url:
+        cached = cache.get(key)
+        if cached and (cached["player_url"] == player_url or grouped is None):
+            results[key] = {
+                "obpm": cached["obpm"], "dbpm": cached["dbpm"],
+                "fetch_method": "daily_cache", "status": "matched", "error": None,
+            }
+        elif player_url:
             targets.setdefault(key, player_url)
         else:
             results[key] = {
@@ -699,24 +792,34 @@ def fetch_injured_player_82_game_averages(
                 "error": "No Basketball-Reference player page link was found in the season player list",
             }
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {
-            executor.submit(fetch_player_82_game_average, url): key
-            for key, url in targets.items()
-        }
-        for future in as_completed(futures):
-            key = futures[future]
+    # Serial requests share the same five-second pacing as the season table.
+    # If the source refuses access, do not try other players or switch transports.
+    blocked_error = None
+    for key, url in targets.items():
+        if blocked_error is None:
             try:
-                results[key] = future.result()
+                result = fetch_player_82_game_average(url)
+                results[key] = result
+                if result["status"] == "matched":
+                    cache[key] = {
+                        "player_url": url, "obpm": result["obpm"], "dbpm": result["dbpm"],
+                    }
+                continue
+            except BRefAccessLimited as error:
+                blocked_error = str(error)
+                print("WARN " + blocked_error)
             except Exception as error:
                 results[key] = {
-                    "obpm": None,
-                    "dbpm": None,
-                    "fetch_method": "unavailable",
-                    "status": "source_unavailable",
-                    "error": str(error)[:500],
+                    "obpm": None, "dbpm": None, "fetch_method": "unavailable",
+                    "status": "source_unavailable", "error": str(error)[:500],
                 }
-
+                continue
+        results[key] = {
+            "obpm": None, "dbpm": None, "fetch_method": "unavailable",
+            "status": "source_unavailable", "error": blocked_error,
+        }
+    print(f"BPM daily cache: {sum(r['fetch_method'] == 'daily_cache' for r in results.values())} reused; "
+          f"{len(cache)} successful player pairs stored.")
     return results
 
 
@@ -785,15 +888,17 @@ def main() -> None:
     stats_method = "unavailable"
     grouped = None
     rank_populations = {field: 0 for field in PLAYER_METRIC_FIELDS}
-    player_82_metrics = {}
+    stable_latest = OUTPUT_ROOT / "nba-injuries" / "v1" / "latest.json"
+    cache_date = now_et.date().isoformat()
+    daily_cache = load_bpm_daily_cache(stable_latest, cache_date)
     try:
         rows, stats_method = fetch_advanced_stats(bref_url)
         grouped, rank_populations = player_metrics(rows)
-        player_82_metrics = fetch_injured_player_82_game_averages(players, grouped)
     except Exception as error:
         stats_error = str(error)[:500]
         print("WARN Basketball-Reference metrics unavailable: " + stats_error)
 
+    player_82_metrics = fetch_injured_player_82_game_averages(players, grouped, daily_cache)
     attach_metrics(players, grouped, grouped is not None, player_82_metrics)
     bpm_status_counts = defaultdict(int)
     for player in players:
@@ -868,6 +973,11 @@ def main() -> None:
                 for method in sorted({player.get("bpm_metrics_fetch_method") for player in players if player.get("bpm_metrics_fetch_method")})
             ),
             "bpm_82_game_average_status_counts": dict(bpm_status_counts),
+            "bpm_daily_cache": {
+                "date_et": cache_date,
+                "entries": daily_cache,
+                "blocked_until_epoch": _bref_blocked_until,
+            },
             # `available` means a usable source table was retrieved. It does not
             # imply that every injury-report player has a row in that table.
             "available": grouped is not None,
@@ -894,7 +1004,6 @@ def main() -> None:
         "players": players,
     }
 
-    stable_latest = OUTPUT_ROOT / "nba-injuries" / "v1" / "latest.json"
     changed = write_json(stable_latest, payload)
     print(("Updated " if changed else "Unchanged ") + str(stable_latest.relative_to(OUTPUT_ROOT)))
 
