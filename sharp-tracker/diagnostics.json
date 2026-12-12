@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-12-12T12:33:01Z",
+  "issues": [
+    "unmatched: sport=cfb event_id=991951 away=Prairie View A&m home=South Carolina St.",
+    "unmatched: sport=cfb event_id=992009 away=Youngstown St. home=South Dakota St.",
+    "unmatched: sport=cfb event_id=129958 away=NAVY home=ARMY",
+    "unmatched: sport=cfb event_id=991999 away=Austin Peay home=Stephen F. Austin",
+    "unmatched: sport=cfb event_id=992661 away=South Dakota home=Tarleton St.",
+    "fetch_error: sport=cfb event_id=997420 market=total",
+    "unmatched: sport=ncaab event_id=1011449 away=Arkansas St. home=St. Thomas",
+    "unmatched: sport=ncaab event_id=1023077 away=Arkansas State home=St. Thomas Minnesota",
+    "unmatched: sport=ncaab event_id=1015744 away=Kansas City home=Connecticut",
+    "unmatched: sport=ncaab event_id=1023151 away=So Illinois home=Arkansas LR",
+    "unmatched: sport=ncaab event_id=1013245 away=Sam Houston home=Nevada",
+    "unmatched: sport=ncaab event_id=1015476 away=McNeese home=Loyola Marymount"
+  ]
+}
