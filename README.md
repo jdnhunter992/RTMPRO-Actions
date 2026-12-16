@@ -139,3 +139,63 @@ Publisher data-source credentials remain unchanged, including `PROPLINE_API_KEY`
 `PIKKIT_AUTH_TOKEN`, `SHARP_API_KEY`, `BROWSERLESS_TOKEN`, and any
 publisher-specific source secrets. R2 credentials are no longer consumed by
 the 20 converted publisher workflows.
+
+## Opening-market agent notifications
+
+The existing PropLine game-odds workflow compares its newly validated
+`game-card-odds/v2/latest.json` against a bounded first-observed registry. It
+uses the same bulk odds requests and the existing Base44-dispatched schedule.
+No additional PropLine calls or separate publisher are needed.
+
+By default only **NCAAB full-game main moneyline, spread and total** markets
+with valid two-sided prices on each book are enrolled. To monitor additional
+leagues, set repository Actions variable `OPENING_MARKET_SPORTS` to a
+comma-separated combination of `ncaab,nba,wnba,mlb,nfl,nhl,cfb`. Price or
+point movement and temporary market disappearance are not new openings.
+The first enrollment seeds existing observations from the previous feed and
+historical per-event caches, avoiding a flood of old markets; newly observed
+markets are labeled as such, not necessarily the sportsbook's true opener.
+
+The state/outbox is `opening-market-alerts/v1/state.json` on the existing
+`propline-game-odds-data` branch. It retains immutable first-observed quotes
+(not subsequent line moves) for enrolled markets and removes records 24 hours
+after scheduled start. Unsent alerts expire at the event start. Previously
+published odds file paths and schemas are unchanged.
+
+### Enable the Slack agent bridge
+
+1. Create a private Slack channel to receive opening-market events.
+2. Create a Slack app with an incoming webhook for that channel
+   (https://api.slack.com/messaging/webhooks).
+3. In this GitHub repository, add the URL only as an Actions secret named
+   `OPENING_MARKET_SLACK_WEBHOOK`. Never commit the URL to source or send it
+   in public messages.
+4. Connect Slack to ChatGPT, invite @ChatGPT to the channel, and create an
+   event-triggered ChatGPT task for new messages in the channel. The task
+   should accept only verified RTM PRO publisher messages starting with
+   `RTMPRO_OPENING_MARKETS_V1` and parse their structured JSON payload.
+   Verify that webhook-created Slack messages trigger the task in the
+   actual workspace before relying on this system.
+5. Ensure the cloud agent can read current model predictions independently
+   of any local computer. It should validate data freshness and game
+   identity, compare the recorded first-observed quote to projections and
+   still-available lines, and notify the user of significant disagreements.
+   Record individual `alert_id` values for idempotency. Do not place wagers.
+
+The normal odds publish completes before any Slack dispatch. With no webhook
+configured, detection still runs and pending alerts remain in the outbox until
+the game starts. Slack delivery failures are retried on the next run and do
+not invalidate an odds publish. Up to four size-bounded batches are sent per
+run; each contains stable per-market IDs and a deterministic batch ID. After
+Slack acknowledges a batch, delivery state is saved to the same snapshot
+branch. A cancellation/crash between Slack acknowledgement and the receipt
+publish may replay an alert: downstream tasks must deduplicate by alert ID.
+Slack delivery status does not prove that ChatGPT successfully started or
+completed analysis. Check Slack and the ChatGPT task activity for end-to-end
+health.
+
+Run opening-market tests:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_notify_opening_markets.py' -v
+```

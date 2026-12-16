@@ -51,6 +51,8 @@ def main():
     parser.add_argument("operation", choices=["restore", "publish"])
     parser.add_argument("--branch", required=True)
     parser.add_argument("--path", action="append", required=True, dest="paths")
+    parser.add_argument("--advance-local-head", action="store_true",
+                        help="After a successful publish, advance the temporary checkout for a follow-up publish")
     args = parser.parse_args()
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", args.branch) or ".." in args.branch:
@@ -109,6 +111,8 @@ def main():
         git("-C", snapshot, "push", f"--force-with-lease={ref}:{previous}", "origin", f"{new_sha}:{ref}")
     else:
         git("-C", snapshot, "push", "origin", f"{new_sha}:{ref}")
+    if args.advance_local_head:
+        git("-C", snapshot, "update-ref", "HEAD", new_sha, previous or "0" * 40)
     print(f"Published {branch} at {new_sha[:12]} with one reachable root commit")
 
 

@@ -30,7 +30,7 @@ jobs:
       - name: Restore propline-game-odds-data Git snapshot
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python action/scripts/snapshot_git.py restore --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard'
+        run: python action/scripts/snapshot_git.py restore --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard' --path 'opening-market-alerts/v1'
       - name: Prepare isolated output with the current odds history
         run: |
           set -euo pipefail
@@ -70,6 +70,19 @@ jobs:
           print(f"Validated NCAAB dashboard odds list: {len(ncaab['games'])} games")
           PY
 
+      - name: Detect newly observed upcoming main markets
+        continue-on-error: true
+        env:
+          OPENING_MARKET_SPORTS: ${{ vars.OPENING_MARKET_SPORTS || 'ncaab' }}
+        run: |
+          set -euo pipefail
+          python action/scripts/notify_opening_markets.py detect \
+            --current "$RUNNER_TEMP/propline-game-odds-output/game-card-odds/v2/latest.json" \
+            --previous data/game-card-odds/v2/latest.json \
+            --previous-history data/game-odds \
+            --state data/opening-market-alerts/v1/state.json \
+            --sports "$OPENING_MARKET_SPORTS"
+
       - name: Publish validated odds to dedicated Git branch
         working-directory: data
         env:
@@ -107,4 +120,29 @@ jobs:
           mv game-card-odds/v2/latest.json.tmp game-card-odds/v2/latest.json
           cp "$output_dir/NCAAB Dashboard/latest.json" 'NCAAB Dashboard/latest.json.tmp'
           mv 'NCAAB Dashboard/latest.json.tmp' 'NCAAB Dashboard/latest.json'
-          python ../action/scripts/snapshot_git.py publish --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard'
+          state_paths=()
+          if [[ -s opening-market-alerts/v1/state.json ]]; then
+            state_paths+=(--path 'opening-market-alerts/v1')
+          fi
+          python ../action/scripts/snapshot_git.py publish --advance-local-head --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard' "${state_paths[@]}"
+
+      - name: Dispatch opening-market alerts after successful publication
+        working-directory: data
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENING_MARKET_SLACK_WEBHOOK: ${{ secrets.OPENING_MARKET_SLACK_WEBHOOK }}
+          OPENING_MARKET_SPORTS: ${{ vars.OPENING_MARKET_SPORTS || 'ncaab' }}
+        run: |
+          set -euo pipefail
+          state=opening-market-alerts/v1/state.json
+          if [[ ! -s "$state" ]]; then
+            echo 'Opening-market state unavailable; skipping notification.'
+            exit 0
+          fi
+          before="$(sha256sum "$state")"
+          python ../action/scripts/notify_opening_markets.py deliver --state "$state" --sports "$OPENING_MARKET_SPORTS"
+          after="$(sha256sum "$state")"
+          if [[ "$before" != "$after" ]]; then
+            python ../action/scripts/snapshot_git.py publish --branch 'propline-game-odds-data' --path 'opening-market-alerts/v1'
+          fi
