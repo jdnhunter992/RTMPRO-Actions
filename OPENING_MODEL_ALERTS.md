@@ -70,8 +70,9 @@ Before enabling CBB alerts:
 
 The first enabled cycle baselines existing markets. Later first-observed
 full-game totals are evaluated using the supplied **combined** rule. The
-model requires a board under 24 hours old, a quote under two minutes old,
-and tipoff 15 minutes to 36 hours away. Delayed jobs and unmatched teams
+model requires a board under 24 hours old, and tipoff 15 minutes to 36 hours away. Newly detected opening quotes are
+evaluated regardless of quote age, using their original line and odds.
+The current price is not re-fetched and may have changed. Delayed jobs and unmatched teams
 are skipped. This timing uses the publisher's first-observed timestamp.
 The model's rule requires a four-point gap and both modeled EVs of at least
 2%. Spread and moneyline forecasts display in the app; the supplied betting
