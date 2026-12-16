@@ -48,3 +48,37 @@ dispatch records acceptance, so a later analysis failure requires a rerun.
 NBA upstream endpoints may block hosted runners. If that occurs, the existing
 Base44-hosted data path needs a secure bridge or a supported runner before
 alerts can work reliably.
+
+## CBB opening model
+
+The supplied CBB package is stored privately in RTM-PRO. Its private
+`refresh-cbb-opening-model.yml` workflow rebuilds the board every six hours.
+The public `publish-cbb-projections.yml` workflow publishes only display fields
+to `cbb-model-projections`. Full probability distributions remain in the
+private workflow artifact.
+
+Before enabling CBB alerts:
+
+1. Run **Refresh CBB opening model** in the private RTM-PRO repository and
+   confirm it succeeds. It installs Python dependencies and retrieves the
+   source data. Provider access failures or incomplete history stop publication.
+2. Set `MODEL_REPO_READ_TOKEN` in RTMPRO-Actions to a fine-grained token with
+   **Contents: read** and **Actions: read** on private RTM-PRO.
+3. Set `PUSHOVER_APP_TOKEN` and `PUSHOVER_USER_KEY` in RTMPRO-Actions.
+4. Merge this PR, run **Publish CBB score projections** once, then set the
+   repository variable `OPENING_CBB_MODEL_ENABLED=true`.
+
+The first enabled cycle baselines existing markets. Later first-observed
+full-game totals are evaluated using the supplied **combined** rule. The
+model requires a board under 24 hours old, a quote under two minutes old,
+and tipoff 15 minutes to 36 hours away. Delayed jobs and unmatched teams
+are skipped. This timing uses the publisher's first-observed timestamp.
+The model's rule requires a four-point gap and both modeled EVs of at least
+2%. Spread and moneyline forecasts display in the app; the supplied betting
+rule covers totals only. Within each dispatched batch, at most one signal
+is sent per game. Separate batches can repeat a game across books.
+
+Live Pushover delivery and the private board refresh require successful
+workflow runs. A failed analysis may need a manual rerun. Check the current
+available price before betting. The app shows projections and market gaps;
+it does not certify a combined-rule play from the displayed gap alone.
