@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, os.environ["CBB_MODEL_DIR"])
 from cbb import Model
 from cbb_opening_evaluation import evaluate_opening
+from cbb_alert_format import format_alert, team_codes
 
 board, state_path, matches_path = map(Path, sys.argv[1:4])
 model = Model(board)
@@ -43,14 +44,8 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
     if game["game_id"] in seen_games:
         counts["duplicate"] += 1
         continue
-    message = (f'{game["away"]} at {game["home"]}\n'
-               f'{result["side"]} {result["line"]} ({result["price"]:+}) · {q["book"]}\n'
-               f'Model: {game["away_score"]:.1f} – {game["home_score"]:.1f}\n'
-               f'Total {game["total"]:.1f} · gap {result["gap"]:+.1f}\n'
-               f'Lower modeled EV {result["lower_model_ev"]:.2%}\n' 
-               'Opening price may have changed. Check the book.')
-    data = urllib.parse.urlencode(dict(token=token, user=user, title="RTM PRO CBB opening total",
-                                        message=message)).encode()
+    message = format_alert(game, result, q["book"], team_codes(game))
+    data = urllib.parse.urlencode(dict(token=token, user=user, message=message)).encode()
     request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
