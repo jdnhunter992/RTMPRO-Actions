@@ -45,7 +45,8 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
         counts["duplicate"] += 1
         continue
     message = format_alert(game, result, q["book"], team_codes(game))
-    data = urllib.parse.urlencode(dict(token=token, user=user, message=message)).encode()
+    title, message = message.split("\n", 1)
+    data = urllib.parse.urlencode(dict(token=token, user=user, title=title, message=message)).encode()
     request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
