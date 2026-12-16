@@ -185,8 +185,10 @@ published odds file paths and schemas are unchanged.
 The normal odds publish completes before any Slack dispatch. With no webhook
 configured, detection still runs and pending alerts remain in the outbox until
 the game starts. Slack delivery failures are retried on the next run and do
-not invalidate an odds publish. Up to four size-bounded batches are sent per
-run; each contains stable per-market IDs and a deterministic batch ID. After
+not invalidate an odds publish. Up to twelve batches of at most 3,500 characters are sent per
+run, spaced approximately one second apart so each Slack message preserves
+its complete JSON and event prefix. Each contains stable per-market IDs and
+a deterministic batch ID. After
 Slack acknowledges a batch, delivery state is saved to the same snapshot
 branch. A cancellation/crash between Slack acknowledgement and the receipt
 publish may replay an alert: downstream tasks must deduplicate by alert ID.
