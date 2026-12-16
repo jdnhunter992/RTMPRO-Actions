@@ -11,6 +11,7 @@ import json
 import math
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -21,8 +22,11 @@ VERSION = 1
 SPORTS = {"ncaab", "nba", "wnba", "mlb", "nfl", "nhl", "cfb"}
 MARKETS = ("moneyline", "spread", "total")
 RETENTION = timedelta(hours=24)
-MAX_MESSAGE_CHARS = 18000
-MAX_BATCHES_PER_RUN = 4
+# Keep each event intact: Slack split a live 15k-character webhook into
+# separate ~4k-character messages, breaking the JSON and trigger prefix.
+MAX_MESSAGE_CHARS = 3500
+MAX_BATCHES_PER_RUN = 12
+SLACK_SEND_INTERVAL = 1.1
 
 
 def timestamp(value):
@@ -250,6 +254,8 @@ def deliver(path, webhook, now, send=send_slack, sports=None):
         if i >= MAX_BATCHES_PER_RUN:
             break
         try:
+            if i:
+                time.sleep(SLACK_SEND_INTERVAL)
             send(webhook, alert_payload(batch))
         except urllib.error.HTTPError as exc:
             print(f"::warning::Opening-market Slack delivery failed (HTTP {exc.code}); pending markets will retry next run.")
