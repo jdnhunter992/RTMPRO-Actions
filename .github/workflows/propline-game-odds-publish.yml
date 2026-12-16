@@ -149,7 +149,7 @@ jobs:
           python ../action/scripts/notify_opening_markets.py deliver --state "$state" --sports "$OPENING_MARKET_SPORTS"
           after="$(sha256sum "$state")"
           if [[ "$before" != "$after" ]]; then
-            python ../action/scripts/snapshot_git.py publish --branch 'propline-game-odds-data' --path 'opening-market-alerts/v1'
+            python ../action/scripts/snapshot_git.py publish --advance-local-head --branch 'propline-game-odds-data' --path 'opening-market-alerts/v1'
           fi
 
       - name: Dispatch newly observed markets to model analysis
