@@ -17,8 +17,8 @@ jobs:
           payload = urllib.parse.urlencode({
               "token": os.environ["PUSHOVER_APP_TOKEN"],
               "user": os.environ["PUSHOVER_USER_KEY"],
-              "title": "TEST · RTM PRO CBB",
-              "message": "TEX vs MIA\nover 161.5 (-115) Novig\nModel: TEX 104 - MIA 64\nEdge: 6.5 points (+2.75% EV)",
+              "title": "TEST · TEX vs MIA",
+              "message": "over 161.5 (-115) Novig\nModel: TEX 104 - MIA 64\nEdge: 6.5 points (+2.75% EV)",
           }).encode()
           request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=payload, method="POST")
           try:
