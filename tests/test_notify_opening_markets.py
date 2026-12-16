@@ -136,6 +136,26 @@ class OpeningMarketsTests(unittest.TestCase):
             self.assertGreater(count, 0)
             self.assertGreater(len(self.pending(n.read_json(self.state))), 0)
 
+    def test_realistic_opening_market_burst_is_not_split_by_slack(self):
+        games = [game(book(**ML, **SP, **TOT), eid=f"event-{i}") for i in range(10)]
+        for g in games:
+            g["awayTeam"] = "Long College Basketball Away Team Name"
+            g["homeTeam"] = "Long College Basketball Home Team Name"
+        state = self.detect(feed(*games), feed())
+        n.write_json(self.state, state)
+        calls = []
+        with patch.object(n.time, "sleep") as sleep:
+            self.assertEqual(n.deliver(self.state, "configured", NOW, lambda w,m: calls.append(m)), 30)
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(sleep.call_count, len(calls) - 1)
+        self.assertTrue(all(len(m) <= 3500 for m in calls))
+        received = []
+        for m in calls:
+            prefix, payload = m.split("\n", 1)
+            self.assertEqual(prefix, "RTMPRO_OPENING_MARKETS_V1")
+            received.extend(json.loads(payload)["markets"])
+        self.assertCountEqual([r["alert_id"] for r in received], list(state["markets"]))
+
     def test_corrupt_state_not_reset(self):
         with self.assertRaises(ValueError):
             self.detect(feed(), state={"schema_version": 999})
