@@ -48,7 +48,7 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
                f'Model: {game["away_score"]:.1f} – {game["home_score"]:.1f}\n'
                f'Total {game["total"]:.1f} · gap {result["gap"]:+.1f}\n'
                f'Lower modeled EV {result["lower_model_ev"]:.2%}\n' 
-               'Opening price may have changed. Check the book.'))
+               'Opening price may have changed. Check the book.')
     data = urllib.parse.urlencode(dict(token=token, user=user, title="RTM PRO CBB opening total",
                                         message=message)).encode()
     request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
