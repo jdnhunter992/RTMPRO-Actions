@@ -207,7 +207,7 @@ def detect(current, previous, previous_history, state, sports, now):
 def alert_payload(records):
     ids = [r["alert_id"] for r in records]
     batch_id = hashlib.sha256("|".join(ids).encode()).hexdigest()[:24]
-    clean = [{k: v for k, v in r.items() if k not in ("status", "delivered_at")} for r in records]
+    clean = [{k: v for k, v in r.items() if k not in ("status", "delivered_at", "model_dispatched_at")} for r in records]
     payload = {"schema_version": VERSION, "batch_id": batch_id, "source": "RTMPRO-Actions",
                "kind": "first_observed_upcoming_main_markets", "markets": clean}
     return "RTMPRO_OPENING_MARKETS_V1\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)

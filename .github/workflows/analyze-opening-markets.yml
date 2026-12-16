@@ -1,0 +1,69 @@
+name: Analyze opening markets
+
+on:
+  workflow_dispatch:
+    inputs:
+      alert_ids:
+        description: Comma-separated opening market IDs
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check configuration
+        env:
+          MODEL_REPO_READ_TOKEN: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: |
+          for name in MODEL_REPO_READ_TOKEN PUSHOVER_APP_TOKEN PUSHOVER_USER_KEY; do
+            if [[ -z "${!name}" ]]; then echo "Missing secret: $name"; exit 1; fi
+          done
+      - name: Check out current RTM PRO model
+        uses: actions/checkout@v6
+        with:
+          repository: jdnhunter992/RTM-PRO
+          ref: main
+          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          path: app-model
+          persist-credentials: false
+      - name: Check out opening-market state
+        uses: actions/checkout@v6
+        with:
+          ref: propline-game-odds-data
+          path: snapshot
+          persist-credentials: false
+          sparse-checkout: opening-market-alerts/v1
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run current NBA model and send qualifying alerts
+        env:
+          NBA_MODEL_THRESHOLDS_JSON: ${{ vars.NBA_MODEL_THRESHOLDS_JSON }}
+          ALERT_IDS: ${{ inputs.alert_ids }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: |
+          export MODEL_COMMIT="$(git -C app-model rev-parse HEAD)"
+          # Private app source and upstream responses must never appear in public logs.
+          if ! deno run --allow-read --allow-write --allow-net --allow-env=PUSHOVER_APP_TOKEN,PUSHOVER_USER_KEY,ALERT_IDS,MODEL_COMMIT,NBA_MODEL_THRESHOLDS_JSON scripts/run_opening_models.ts > "$RUNNER_TEMP/model.log" 2>&1; then
+            echo "::error::Model evaluation or notification failed. See the sanitized results artifact and check configuration and upstream availability."
+            exit 1
+          fi
+      - name: Save prediction results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opening-model-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: model-results/results.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -1,0 +1,46 @@
+name: Publish CBB score projections
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '45 */6 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: publish-cbb-projections
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: action
+          persist-credentials: false
+      - name: Download private projection export
+        env:
+          GH_TOKEN: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list --repo jdnhunter992/RTM-PRO --workflow refresh-cbb-opening-model.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          test -n "$run_id" && test "$run_id" != null
+          gh run download "$run_id" --repo jdnhunter992/RTM-PRO --name cbb-opening-board --dir "$RUNNER_TEMP/board"
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, UTC, timedelta
+          from pathlib import Path
+          p = json.loads((Path(os.environ["RUNNER_TEMP"]) / "board/projections.json").read_text())
+          age = datetime.now(UTC) - datetime.fromisoformat(p["generated_at"])
+          if p["version"] != "CBB-2027-v1-V0-R2" or not p["games"] or not timedelta(0) <= age <= timedelta(hours=24):
+              raise SystemExit("Refusing stale or invalid projections")
+          PY
+      - name: Publish display fields only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python action/scripts/snapshot_git.py restore --branch cbb-model-projections --path cbb-projections/v1
+          mkdir -p data/cbb-projections/v1
+          cp "$RUNNER_TEMP/board/projections.json" data/cbb-projections/v1/latest.json
+          python action/scripts/snapshot_git.py publish --branch cbb-model-projections --path cbb-projections/v1

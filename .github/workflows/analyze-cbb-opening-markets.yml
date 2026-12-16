@@ -1,0 +1,54 @@
+name: Analyze CBB opening markets
+on:
+  workflow_dispatch:
+    inputs:
+      alert_ids:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out private model and identity mapping
+        uses: actions/checkout@v6
+        with:
+          repository: jdnhunter992/RTM-PRO
+          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          path: app-model
+          persist-credentials: false
+      - name: Read opening state
+        uses: actions/checkout@v6
+        with:
+          ref: propline-game-odds-data
+          path: snapshot
+          persist-credentials: false
+          sparse-checkout: opening-market-alerts/v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download the latest private CBB board
+        env:
+          GH_TOKEN: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list --repo jdnhunter992/RTM-PRO --workflow refresh-cbb-opening-model.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          test -n "$run_id" && test "$run_id" != null
+          gh run download "$run_id" --repo jdnhunter992/RTM-PRO --name cbb-opening-board --dir "$RUNNER_TEMP/board"
+          unzip -q app-model/models/cbb-opening/CBB_Opening_Model.zip -d "$RUNNER_TEMP/model"
+      - name: Evaluate and notify
+        env:
+          ALERT_IDS: ${{ inputs.alert_ids }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: |
+          set -euo pipefail
+          export CBB_MODEL_DIR="$RUNNER_TEMP/model/cbb_app"
+          test -n "$PUSHOVER_APP_TOKEN" && test -n "$PUSHOVER_USER_KEY"
+          node scripts/resolve_cbb_markets.mjs "$RUNNER_TEMP/board/board.json" snapshot/opening-market-alerts/v1/state.json "$RUNNER_TEMP/matches.json"
+          python scripts/evaluate_cbb_openings.py "$RUNNER_TEMP/board/board.json" snapshot/opening-market-alerts/v1/state.json "$RUNNER_TEMP/matches.json"
