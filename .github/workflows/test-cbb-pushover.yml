@@ -1,0 +1,31 @@
+name: Test CBB Pushover notification
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send labeled sample alert
+        env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.parse, urllib.request
+          payload = urllib.parse.urlencode({
+              "token": os.environ["PUSHOVER_APP_TOKEN"],
+              "user": os.environ["PUSHOVER_USER_KEY"],
+              "title": "RTM PRO CBB TEST qualified play",
+              "message": "TEST ONLY — fictional matchup\nExample A at Example B\nOVER 139 (-110) · Example Book\nModel: 73.6 – 70.0\nTotal 143.6 · gap +4.6\nLower modeled EV 2.24%\nNo real bet. Opening price may have changed.",
+          }).encode()
+          request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=payload, method="POST")
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  if json.load(response).get("status") != 1:
+                      raise RuntimeError("Rejected")
+          except Exception:
+              raise SystemExit("Pushover test delivery failed") from None
+          print("Pushover accepted the test notification.")
+          PY
