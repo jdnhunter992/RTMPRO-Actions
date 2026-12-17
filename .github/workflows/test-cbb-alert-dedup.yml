@@ -15,6 +15,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          export PYTHONPATH=scripts
           python3 -m unittest discover -s tests -p test_alert_ledger.py -v
           PYTHONPATH=scripts python3 - <<'PY'
           from concurrent.futures import ThreadPoolExecutor
