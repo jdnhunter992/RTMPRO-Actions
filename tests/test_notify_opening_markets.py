@@ -105,9 +105,9 @@ class OpeningMarketsTests(unittest.TestCase):
         self.assertEqual(n.deliver(self.state, "configured", NOW, lambda w,m: calls.append(m)), 1)
         self.assertEqual(n.deliver(self.state, "configured", NOW, lambda w,m: calls.append(m)), 0)
         self.assertEqual(len(calls), 1)
-        payload = json.loads(calls[0].split("\n", 1)[1])
-        self.assertEqual(payload["markets"][0]["quote"]["away"]["price"], -105)
-        self.assertEqual(payload["markets"][0]["alert_id"], next(iter(state["markets"])))
+        self.assertIn("Away vs Home", calls[0])
+        self.assertIn("Home moneyline (-115)", calls[0])
+        self.assertIn("All listed opening markets were sent to the model.", calls[0])
 
     def test_expiration_and_retention(self):
         state = self.detect(feed(game(book(**ML))), feed())
@@ -151,10 +151,10 @@ class OpeningMarketsTests(unittest.TestCase):
         self.assertTrue(all(len(m) <= 3500 for m in calls))
         received = []
         for m in calls:
-            prefix, payload = m.split("\n", 1)
-            self.assertEqual(prefix, "RTMPRO_OPENING_MARKETS_V1")
-            received.extend(json.loads(payload)["markets"])
-        self.assertCountEqual([r["alert_id"] for r in received], list(state["markets"]))
+            self.assertIn("opening markets for CBB events", m)
+            self.assertIn("All listed opening markets were sent to the model.", m)
+            self.assertIn("vs", m)
+        self.assertEqual(sum(m.count(" vs ") for m in calls), len(state["markets"]))
 
     def test_corrupt_state_not_reset(self):
         with self.assertRaises(ValueError):

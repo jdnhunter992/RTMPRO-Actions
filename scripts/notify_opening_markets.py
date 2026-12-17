@@ -205,12 +205,24 @@ def detect(current, previous, previous_history, state, sports, now):
 
 
 def alert_payload(records):
-    ids = [r["alert_id"] for r in records]
-    batch_id = hashlib.sha256("|".join(ids).encode()).hexdigest()[:24]
-    clean = [{k: v for k, v in r.items() if k not in ("status", "delivered_at", "model_dispatched_at")} for r in records]
-    payload = {"schema_version": VERSION, "batch_id": batch_id, "source": "RTMPRO-Actions",
-               "kind": "first_observed_upcoming_main_markets", "markets": clean}
-    return "RTMPRO_OPENING_MARKETS_V1\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    """Render first CBB openings as a readable Slack status and line list."""
+    lines = [f"Latest run found {len(records)} opening markets for CBB events"]
+    for row in records:
+        away, home = row.get("away_team") or "?", row.get("home_team") or "?"
+        quote = row["quote"]
+        market = row["market"]
+        book = row.get("bookmaker_title") or row.get("bookmaker") or "unknown book"
+        if market == "total":
+            detail = f"total {quote['over']['line']:g} ({quote['over']['price']:+d})"
+        elif market == "spread":
+            offer = quote["home"]
+            detail = f"{home} {offer['line']:+g} ({offer['price']:+d}) spread"
+        else:
+            offer = quote["home"]
+            detail = f"{home} moneyline ({offer['price']:+d})"
+        lines.append(f"{away} vs {home} {detail} {book}")
+    lines.append("All listed opening markets were sent to the model.")
+    return "\n".join(lines)
 
 
 def batches(records):
