@@ -15,13 +15,14 @@ PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
 
 
-def run(args, *, check=True, timeout=120):
+def run(args, *, check=True, timeout=120, env=None):
     return subprocess.run(
         args,
         check=check,
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=env,
     )
 
 
@@ -157,10 +158,11 @@ def process_receipt(item, root, board, snapshot):
     state_path = Path(item["state_path"])
     sequence = receipt_info(state_path, item["receipt_id"])[2]
     identities = root / f"matches-{sequence}.json"
+    env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"])
     run([
         "node", "scripts/resolve_cbb_markets.mjs",
         str(snapshot), str(state_path), str(identities),
-    ], timeout=300)
+    ], timeout=300, env=env)
 
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"])
     subprocess.run(
