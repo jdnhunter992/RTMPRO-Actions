@@ -34,15 +34,8 @@ def receipt_info(state_path, expected_id=None):
     return state, receipt_id, data["poll"]["sequence"]
 
 
-def previous_sequence(repo, token, app_token, user_key, state_key):
+def previous_sequence(repo, token):
     with tempfile.TemporaryDirectory(prefix="cbb-state-read-") as work:
-        env = dict(os.environ, GH_TOKEN=token)
-        if state_key:
-            env["CBB_STATE_KEY"] = state_key
-        else:
-            env.pop("CBB_STATE_KEY", None)
-        env["PUSHOVER_APP_TOKEN"] = app_token
-        env["PUSHOVER_USER_KEY"] = user_key
         store = StateStore(work, repo, token, key_material(), local_remote=None)
         root = store.restore()
         path = root / "receipt.json"
@@ -127,9 +120,9 @@ def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, ar
     return found
 
 
-def receipt_queue(repo, publisher_run, receipt_id, current_state, token, app, user, state_key, artifact_root):
+def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifact_root):
     _, _, current_sequence = receipt_info(current_state, receipt_id)
-    prior = previous_sequence(repo, token, app, user, state_key)
+    prior = previous_sequence(repo, token)
     if prior is None or current_sequence <= prior + 1:
         return [{
             "publisher_run": str(publisher_run),
@@ -205,9 +198,6 @@ def main():
 
     repo = args.repo
     token = os.environ["GH_TOKEN"]
-    app = os.environ["PUSHOVER_APP_TOKEN"]
-    user = os.environ["PUSHOVER_USER_KEY"]
-    state_key = os.environ.get("CBB_STATE_KEY", "")
     if not args.publisher_run.isdecimal():
         raise ValueError("Invalid PropLine publisher run ID")
 
@@ -217,7 +207,7 @@ def main():
         root = Path(work)
         queue = receipt_queue(
             repo, args.publisher_run, args.receipt_id, args.state,
-            token, app, user, state_key, root / "artifacts",
+            token, root / "artifacts",
         )
         for item in queue:
             process_receipt(item, root, model_dir)
