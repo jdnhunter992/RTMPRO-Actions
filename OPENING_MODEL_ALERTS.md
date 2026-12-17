@@ -15,6 +15,7 @@ and variables → Actions:
 | --- | --- |
 | `PUSHOVER_APP_TOKEN` | API token for your registered Pushover application |
 | `PUSHOVER_USER_KEY` | Your Pushover user key |
+| `OPENING_MARKET_SLACK_WEBHOOK` | Existing Slack incoming webhook used for opening-market notifications |
 | `MODEL_REPO_READ_TOKEN` | Fine-grained GitHub token with Contents read access to private RTM-PRO |
 
 Keep credentials in GitHub Secrets. The RTM PRO application source is checked
@@ -75,6 +76,8 @@ overtime can trigger an alert. The existing NBA workflow continues separately.
 All PropLine books can supply totals, spreads and the paired underdog signal. A provider's appearance is recorded even when its price is unusable. Empty unsuspended market shells are treated as absent. New books start with no history of their own, then accumulate verified observations. No seven-book filter or fixed count applies. The earlier seven-book tests do not measure the performance of the expanded panel.
 
 The entry policy is `CBB-locked-3-first-quote-v1`. No follow-up request is made. A game can have one total and one spread across all books and both spread paths. Equal-time decisions favor the standard spread. There are no orders. First observed prices may change before the notification arrives.
+
+When CBB analysis completes, the action posts a Slack report for every newly detected opening market in the receipt. Each entry includes its quoted market, projected score/total/spread, and TAKE or PASS with the rule reason. The report also shows the poll sequence, take count, and Pushover delivery count; large reports are split into Slack-sized parts. It uses the existing `OPENING_MARKET_SLACK_WEBHOOK` secret. Missing or failed Slack delivery fails the analysis action so the receipt can be retried.
 
 PropLine identifies the first listing at each book. Neither previous poll timing nor the age of a receipt, projection, history or notification determines eligibility. The team pair and scheduled tip identify the fixture. The tip comparison distinguishes fixtures and imposes no minimum time to tipoff. Quoted prices are never rechecked or shopped before delivery.
 
