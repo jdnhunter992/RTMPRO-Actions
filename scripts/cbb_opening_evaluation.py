@@ -290,6 +290,8 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
         selected_spreads = [item["alert"] for item in out if item["alert"]["market"] == "spread"]
         for entry in audit_rows:
             if entry["market"] == "total":
+                entry.pop("_row", None)
+                entry.pop("_quote", None)
                 continue
             related = [a for a in selected_spreads if a["game_id"] == entry["game_id"]]
             if entry["market"] == "spread":
