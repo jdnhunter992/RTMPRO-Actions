@@ -94,11 +94,10 @@ def _projection_text(projection):
     )
 
 
-def cbb_summary_messages(analysis, receipt_id, sequence, delivery):
-    takes = sum(row.get("decision") == "TAKE" for row in analysis)
+def cbb_summary_messages(analysis, receipt_id, sequence, delivery, queue=()):
     header = (
         f"*CBB opening analysis complete* · poll {sequence} · receipt `{receipt_id[:12]}`\n"
-        f"New markets received: {len(analysis)} · take decisions: {takes} · "
+        f"New markets received: {len(analysis)} · qualified take alerts: {len(queue)} · "
         f"Pushover accepted: {delivery.get('sent', 0)}"
     )
     blocks = []
@@ -109,6 +108,27 @@ def cbb_summary_messages(analysis, receipt_id, sequence, delivery):
             f"Quote: {row['quote']}\n"
             f"Projection: {_projection_text(row.get('projection'))}\n"
             f"Decision: *{row['decision']}* — {row['reason']}"
+        )
+    for item in queue:
+        alert, game = item["alert"], item["game"]
+        projection = {
+            "away": game["away"], "home": game["home"],
+            "away_score": game["away_score"], "home_score": game["home_score"],
+            "total": game["total"], "home_spread": game["home_spread"],
+        }
+        if alert["market"] == "total":
+            play = f"{alert['side']} {alert['line']} ({alert['price']:+d}) at {item['title']}"
+            why = "Combined total rule passed: 4-point gap, model agreement, and both EV gates."
+        else:
+            play = f"{alert['team']} {alert['line']:+g} ({alert['price']:+d}) at {item['title']}"
+            why = ("F_AND passed: >=1.5-point edge, F_H1/F_SC agreement and pricing checks."
+                   if alert["rule"] == "F_AND"
+                   else "Paired underdog signal qualified; positive-point spread selected from this snapshot.")
+        blocks.append(
+            f"*TAKE ALERT · {game['away']} @ {game['home']} · {alert['category'].upper()}*\n"
+            f"Selected: {play}\n"
+            f"Projection: {_projection_text(projection)}\n"
+            f"Why: {why}"
         )
     if not blocks:
         blocks = ["No new opening markets were detected in this receipt."]
@@ -130,11 +150,11 @@ def cbb_summary_messages(analysis, receipt_id, sequence, delivery):
     ]
 
 
-def send_cbb_summary(analysis, receipt_id, sequence, delivery, *, webhook=None, post=send_slack):
+def send_cbb_summary(analysis, receipt_id, sequence, delivery, queue=(), *, webhook=None, post=send_slack):
     webhook = (webhook if webhook is not None else os.environ.get("OPENING_MARKET_SLACK_WEBHOOK", "")).strip()
     if not webhook:
         raise RuntimeError("OPENING_MARKET_SLACK_WEBHOOK is not configured")
-    messages = cbb_summary_messages(analysis, receipt_id, sequence, delivery)
+    messages = cbb_summary_messages(analysis, receipt_id, sequence, delivery, queue)
     for index, message in enumerate(messages):
         if index:
             time.sleep(1.1)
@@ -235,7 +255,7 @@ def process(
     counts.update(delivery)
     try:
         counts["slack_summary_parts"] = send_summary(
-            analysis, receipt_id, poll["sequence"], delivery
+            analysis, receipt_id, poll["sequence"], delivery, queue
         )
     except Exception as exc:
         # Never include webhook-related exception text in public workflow logs.
