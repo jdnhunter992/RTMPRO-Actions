@@ -1,7 +1,10 @@
 import copy
+import io
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs
 
 import notify_opening_markets as notify
 import publish_propline_game_odds as publisher
@@ -13,7 +16,7 @@ from cbb_opening_evaluation import (
 )
 from cbb_poll import attach, build_panel, incomplete
 from dispatch_cbb_poll import dispatch
-from evaluate_cbb_openings import deliver
+from evaluate_cbb_openings import deliver, pushover, validate_pushover
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
 TIP = (NOW + timedelta(hours=8)).isoformat()
@@ -82,6 +85,63 @@ def state_for(e):
 
 
 class CbbDispatchTests(unittest.TestCase):
+    def test_every_book_including_exchanges_and_unknown_keys(self):
+        e = event()
+        b = e["bookmakers"][0]
+        keys = [
+            "novig",
+            "courtside",
+            "kalshi",
+            "pinnacle",
+            "new_book_in_propline",
+            "bet99",
+            "veikkaus",
+            "smarkets",
+            "draftkings",
+            "betmgm",
+        ]
+        e["bookmakers"] = [dict(copy.deepcopy(b), key=key) for key in keys]
+        state = state_for(e)
+        data = state["cbb_receipt"]["data"]
+        new = new_markets(data, state, {"e1": 1}, {})
+        self.assertEqual(len(new), len(keys) * 3)
+        self.assertEqual(
+            {b["key"] for b in data["poll"]["events"][0]["bookmakers"]}, set(keys)
+        )
+        self.assertFalse(side_exclusions(data["poll"], new))
+
+    def test_empty_shell_and_real_suspension(self):
+        e = event()
+        book = e["bookmakers"][0]
+        for market in book["markets"]:
+            market["outcomes"] = []
+        book["markets"][1]["suspended"] = True
+        listing = panel(e)["poll"]["events"][0]["bookmakers"][0]["markets"]
+        self.assertEqual([m["key"] for m in listing], ["h2h"])
+        self.assertTrue(listing[0]["suspended"])
+
+    @patch.dict(
+        os.environ, {"PUSHOVER_APP_TOKEN": "app", "PUSHOVER_USER_KEY": "recipient"}
+    )
+    @patch("evaluate_cbb_openings.urlopen")
+    def test_real_request_construction_without_network(self, http):
+        http.side_effect = [
+            io.BytesIO(b'{"status":1,"devices":["test"]}'),
+            io.BytesIO(b'{"status":1}'),
+        ]
+        self.assertTrue(validate_pushover())
+        self.assertTrue(pushover("Home vs Away", "Under 151.5 (-108) Novig"))
+        validation, send = [call.args[0] for call in http.call_args_list]
+        self.assertEqual(
+            validation.full_url, "https://api.pushover.net/1/users/validate.json"
+        )
+        self.assertNotIn("message", parse_qs(validation.data.decode()))
+        self.assertEqual(send.full_url, "https://api.pushover.net/1/messages.json")
+        self.assertEqual(send.method, "POST")
+        self.assertEqual(
+            parse_qs(send.data.decode())["message"], ["Under 151.5 (-108) Novig"]
+        )
+
     def test_three_markets_one_dispatch(self):
         state = state_for(event())
         env = state["cbb_receipt"]

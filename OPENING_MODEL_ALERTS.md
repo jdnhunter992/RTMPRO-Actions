@@ -58,6 +58,8 @@ The CBB action uses the paired boards from the latest successful private **Refre
 * A standard spread uses the line and payout that triggered the agreement.
 * A qualifying underdog moneyline can produce a positive-point spread at the best eligible payout in the same snapshot. No direct moneyline is sent.
 
+All PropLine books can supply totals, spreads and the paired underdog signal. The model shops for an underdog spread across all eligible books in the same poll. A provider's appearance is recorded even when its price is unusable. Empty unsuspended market shells are treated as absent. New books start with no history of their own, then accumulate verified observations. No seven-book filter or fixed count applies. The earlier seven-book tests do not measure the performance of the expanded panel.
+
 The entry policy is `CBB-locked-3-first-quote-v1`. No follow-up request is made. A game can have one total and one spread across all books and both spread paths. Equal-time decisions favor the standard spread. There are no orders. First observed prices may change before the notification arrives.
 
 A valid side opener requires evidence of earlier absence, including a matching previous poll within 12 minutes. This allows normal drift on the existing ten-minute cadence. The book and market timestamps must still be within ten minutes. The source price must be newer than the prior observation. Missing, suspended or ambiguous quotes cannot prove absence. The first panel starts the side baseline. The model enforces a 36-hour to 15-minute pregame window and a 120-second receipt age. Delays and gaps can cause skips.
@@ -65,6 +67,8 @@ A valid side opener requires evidence of earlier absence, including a matching p
 ### Deployment and recovery
 
 Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
+
+The first successful recipient validation uses the Pushover user validation endpoint without sending a test notification. Accepted alert deliveries appear in the job’s sent counts.
 
 The runner seals its private model state with AES-256-GCM on the dedicated `cbb-first-quote-state-v1` data branch. Each update requires the previous branch revision. A separate `cbb-alert-ledger` branch holds hashed delivery claims across jobs. A definite rejection releases its claim. An ambiguous delivery retains the claim to prevent duplicates. Reruns can retry only the same current, unexpired receipt. Never reset these branches to recover from a failed job.
 

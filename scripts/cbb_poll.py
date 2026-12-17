@@ -3,18 +3,17 @@
 import hashlib
 import json
 import math
+import re
 from datetime import datetime, timezone
 
-BOOKS = {
-    "draftkings",
-    "fanduel",
-    "betmgm",
-    "betrivers",
-    "williamhill_us",
-    "fanatics",
-    "circasports",
-}
 ALIASES = {
+    "bet mgm": "betmgm",
+    "bet rivers": "betrivers",
+    "fan duel": "fanduel",
+    "draft kings": "draftkings",
+    "fanatics sportsbook": "fanatics",
+    "caesars sportsbook": "williamhill_us",
+    "circa sports": "circasports",
     "caesars": "williamhill_us",
     "caesars_sportsbook": "williamhill_us",
     "circa": "circasports",
@@ -24,7 +23,9 @@ MARKETS = {"h2h": "moneyline", "spreads": "spread"}
 
 
 def canonical(key):
-    name = str(key).lower().strip()
+    name = " ".join(str(key).casefold().split())
+    if not re.fullmatch(r"[a-z0-9][a-z0-9 ._'+-]{0,79}", name):
+        return "propline_" + digest(name)[:32]
     return ALIASES.get(name, name)
 
 
@@ -117,9 +118,15 @@ def market_quote(book, event, kind, picked, full_game):
     ]
     if not markets:
         return None
+    # The provider can include an empty market shell before prices exist.
+    # Explicit suspensions and partial offers always remain sightings.
+    if all(m.get("outcomes") == [] and not unavailable(m) for m in markets):
+        return None
     blocked = {"key": kind, "suspended": True}
-    if len(picked) != 2 or unavailable(event) or unavailable(book):
-        return blocked
+    if len(picked) != 2:
+        return dict(blocked, reason="unpaired")
+    if unavailable(event) or unavailable(book):
+        return dict(blocked, reason="unavailable")
     # Never splice two sides from different markets or infer a nonexistent update.
     sources = [
         m
@@ -127,13 +134,17 @@ def market_quote(book, event, kind, picked, full_game):
         if all(any(c["outcome"] is x for x in m.get("outcomes") or []) for c in picked)
     ]
     if len(sources) != 1:
-        return blocked
+        return dict(blocked, reason="split")
     source = sources[0]
     sides = [c["outcome"] for c in picked]
-    if any(
-        unavailable(row) or row.get("is_main_line") is False for row in [source, *sides]
+    if any(unavailable(row) for row in [source, *sides]):
+        return dict(blocked, reason="closed")
+    # PropLine can flag a plain two-outcome H2H as non-main. It has no
+    # handicap ladder. Explicit alternates are still rejected above.
+    if kind != "h2h" and any(
+        row.get("is_main_line") is False for row in [source, *sides]
     ):
-        return blocked
+        return dict(blocked, reason="non_main")
     if kind != "h2h":
         lines = {
             abs(x["point"])
@@ -144,7 +155,7 @@ def market_quote(book, event, kind, picked, full_game):
             and type(x.get("point")) in (int, float)
         }
         if len(lines) > 1 and not all(c["is_main"] for c in picked):
-            return blocked
+            return dict(blocked, reason="ambiguous_ladder")
     outcomes = []
     for c in picked:
         price = c["price"]
@@ -215,12 +226,15 @@ def build_panel(events, clocks, sequence, selected, full_game):
             if total and not total.get("suspended"):
                 totals.append([eid, key, total["outcomes"]])
             book = canonical(key)
-            if book not in BOOKS:
-                continue
             if book in indexed:
                 indexed[book]["suspended"] = True
                 continue
-            item = {"key": book, "last_update": b.get("last_update"), "markets": []}
+            item = {
+                "key": book,
+                "title": b.get("title") or key,
+                "last_update": b.get("last_update"),
+                "markets": [],
+            }
             indexed[book] = item
             if unavailable(b):
                 item["suspended"] = True
@@ -252,7 +266,7 @@ def attach(state, panel, detection_time):
         if row.get("sport") != "ncaab" or row.get("status") == "baseline":
             continue
         if row.get("first_observed_at") == detection_time.isoformat():
-            if row.get("market") == "total" or canonical(row["bookmaker"]) in BOOKS:
+            if row.get("market") in {"spread", "moneyline", "total"}:
                 ids.append(aid)
     enrolled = state.get("cbb_model_initialized_at")
     if not enrolled:
@@ -271,6 +285,9 @@ def attach(state, panel, detection_time):
 
 
 def health(panel):
+    from collections import Counter
+
+    keys = {b["key"] for e in panel["poll"]["events"] for b in e["bookmakers"]}
     sides = [
         (b, m)
         for e in panel["poll"]["events"]
@@ -284,9 +301,17 @@ def health(panel):
         (b, m) for b, m in available if b.get("last_update") and m.get("last_update")
     ]
     print(
-        f"CBB coverage: {len(panel['poll']['events'])} upcoming events, "
+        f"CBB coverage: {len(panel['poll']['events'])} upcoming events, {len(keys)} operators, "
         f"{len(panel['totals'])} two-sided totals, {len(sides)} side listings, "
         f"{len(available)} available, {len(dated)} with both provider clocks"
+    )
+    print(
+        "CBB excluded listing counts",
+        dict(
+            Counter(
+                m.get("reason", "bad_terms") for b, m in sides if m.get("suspended")
+            )
+        ),
     )
     if available and not dated:
         print(

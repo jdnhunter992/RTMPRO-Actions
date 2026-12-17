@@ -18,6 +18,24 @@ from cbb_poll import stamp
 from cbb_state import StateStore, key_material
 
 
+def validate_pushover():
+    """Confirm the deployed app and recipient once without sending a test message."""
+    body = urlencode(
+        {
+            "token": os.environ["PUSHOVER_APP_TOKEN"],
+            "user": os.environ["PUSHOVER_USER_KEY"],
+        }
+    ).encode()
+    request = Request(
+        "https://api.pushover.net/1/users/validate.json", data=body, method="POST"
+    )
+    with urlopen(request, timeout=8) as response:
+        result = json.load(response)
+    return result.get("status") == 1 and bool(
+        result.get("devices") or result.get("group")
+    )
+
+
 def pushover(title, message):
     body = urlencode(
         {
@@ -74,12 +92,23 @@ def read(file):
     return json.loads(Path(file).read_text())
 
 
-def process(boards, state, identities, receipt_id, store, ledger, *, send=pushover):
-    from first_receipt import VERSION, OpeningModel
+def process(
+    boards,
+    state,
+    identities,
+    receipt_id,
+    store,
+    ledger,
+    *,
+    send=pushover,
+    validate=None,
+):
+    from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
     from side_feed import ALIASES
 
     if (
-        VERSION != POLICY
+        OPERATOR_SCOPE != "all_propline_v1"
+        or VERSION != POLICY
         or read(boards / "projections.json")["model_version"] != POLICY
     ):
         raise ValueError("Unexpected model policy")
@@ -112,9 +141,26 @@ def process(boards, state, identities, receipt_id, store, ledger, *, send=pushov
             model, state, data, aliases, identities["matches"], release, now
         )
         counts.update(stats)
+        validated = bool(previous and previous.get("pushover_validated"))
+        if validate is not None and not validated:
+            try:
+                validated = validate()
+            except Exception:
+                validated = False
+            if validated:
+                counts["pushover_recipient_validated"] = 1
+            else:
+                print(
+                    "::warning::Could not validate the Pushover recipient. Check the configured delivery destination."
+                )
         last.write_text(
             json.dumps(
-                {"sequence": poll["sequence"], "id": receipt_id, "pending": queue},
+                {
+                    "sequence": poll["sequence"],
+                    "id": receipt_id,
+                    "pending": queue,
+                    "pushover_validated": validated,
+                },
                 separators=(",", ":"),
                 allow_nan=False,
             )
@@ -125,7 +171,12 @@ def process(boards, state, identities, receipt_id, store, ledger, *, send=pushov
     counts.update(deliver(queue, ledger, send))
     print(
         json.dumps(
-            {"policy": POLICY, "sequence": poll["sequence"], "counts": dict(counts)},
+            {
+                "policy": POLICY,
+                "operators": OPERATOR_SCOPE,
+                "sequence": poll["sequence"],
+                "counts": dict(counts),
+            },
             sort_keys=True,
         )
     )
@@ -164,6 +215,7 @@ def main():
             os.environ["CBB_RECEIPT_ID"],
             store,
             Ledger(),
+            validate=validate_pushover,
         )
 
 

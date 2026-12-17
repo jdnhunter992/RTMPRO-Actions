@@ -180,15 +180,17 @@ def evaluate(model, state, data, aliases, resolved, release, now):
         alerts.extend(result["alerts"])
         counts.update(result["reasons"])
         counts["matched_games"] = result.get("matched", 0)
+        counts["registered_books"] = result["registered_books"]
     try:
         if model.advance(release):
             counts["advanced_history"] += 1
     except ValueError:
         counts["unresolved_history"] += 1
 
-    titles = {
-        canonical(row["bookmaker"]): row["bookmaker_title"] for row in new.values()
-    }
+    titles = {b["key"]: b.get("title") for e in poll["events"] for b in e["bookmakers"]}
+    titles.update(
+        {canonical(row["bookmaker"]): row["bookmaker_title"] for row in new.values()}
+    )
     old_lines = defaultdict(set)
     for row in state["markets"].values():
         if (
