@@ -4,8 +4,7 @@ The odds publisher keeps its existing Slack delivery. Once enabled, it dispatche
 new NBA markets to the analysis workflow after publishing the opening snapshot.
 The workflow checks out the current private RTM-PRO main branch and runs its
 NBA game-line model with its existing stats and injury handlers. It sends only
-model-approved plays to Pushover. CBB remains on the existing Slack pipeline
-until a validated CBB model adapter is added.
+model-approved plays to Pushover. CBB uses the separate opening workflow described below. Raw Slack messages remain independent of model alerts.
 
 ## Configuration
 
@@ -32,7 +31,7 @@ Spread and total thresholds use the model's strict greater-than comparison.
 Moneyline selection uses the model's existing rules. App backtest settings are
 not automatically synchronized with this variable.
 
-## Operation
+## NBA operation
 
 Each workflow uses the first observed quote for the particular event,
 sportsbook, and market. Notifications include the model score, selected side,
@@ -51,35 +50,28 @@ alerts can work reliably.
 
 ## CBB opening model
 
-The supplied CBB package is stored privately in RTM-PRO. Its private
-`refresh-cbb-opening-model.yml` workflow rebuilds the board every six hours.
-The public `publish-cbb-projections.yml` workflow publishes only display fields
-to `cbb-model-projections`. Full probability distributions remain in the
-private workflow artifact.
+**Publish PropLine game odds JSON** retrieves the usual full-game markets once. With `OPENING_CBB_MODEL_ENABLED=true`, it records the NCAAB response before the dashboard filters it and binds the market IDs detected in this publication to that snapshot. After publication, it dispatches **Analyze CBB opening markets** with a SHA-256 receipt ID. A single invocation processes all new CBB openings. Quiet polls maintain the evidence of earlier availability. They do not produce alerts. A stale dispatch cannot consume a later snapshot.
 
-Before enabling CBB alerts:
+The CBB action uses the paired boards from the latest successful private **Refresh CBB opening model** run and the private first-quote adapter. Only new, matched, full-game main markets including overtime can trigger an alert. The existing NBA workflow continues separately.
 
-1. Run **Refresh CBB opening model** in the private RTM-PRO repository and
-   confirm it succeeds. It installs Python dependencies and retrieves the
-   source data. Provider access failures or incomplete history stop publication.
-2. Set `MODEL_REPO_READ_TOKEN` in RTMPRO-Actions to a fine-grained token with
-   **Contents: read** and **Actions: read** on private RTM-PRO.
-3. Set `PUSHOVER_APP_TOKEN` and `PUSHOVER_USER_KEY` in RTMPRO-Actions.
-4. Merge this PR, run **Publish CBB score projections** once, then set the
-   repository variable `OPENING_CBB_MODEL_ENABLED=true`.
+* A total uses the first two-sided quote at the opening book.
+* A standard spread uses the line and payout that triggered the agreement.
+* A qualifying underdog moneyline can produce a positive-point spread at the best eligible payout in the same snapshot. No direct moneyline is sent.
 
-The first enabled cycle baselines existing markets. Later first-observed
-full-game totals are evaluated using the supplied **combined** rule. The
-model requires a board under 24 hours old, and tipoff 15 minutes to 36 hours away. Newly detected opening quotes are
-evaluated regardless of quote age, using their original line and odds.
-The current price is not re-fetched and may have changed. Delayed jobs and unmatched teams
-are skipped. This timing uses the publisher's first-observed timestamp.
-The model's rule requires a four-point gap and both modeled EVs of at least
-2%. Spread and moneyline forecasts display in the app; the supplied betting
-rule covers totals only. Within each dispatched batch, at most one signal
-is sent per game. Separate batches can repeat a game across books.
+The entry policy is `CBB-locked-3-first-quote-v1`. No follow-up request is made. A game can have one total and one spread across all books and both spread paths. Equal-time decisions favor the standard spread. There are no orders. First observed prices may change before the notification arrives.
 
-Live Pushover delivery and the private board refresh require successful
-workflow runs. A failed analysis may need a manual rerun. Check the current
-available price before betting. The app shows projections and market gaps;
-it does not certify a combined-rule play from the displayed gap alone.
+A valid side opener requires evidence of earlier absence, including a matching previous poll within 12 minutes. This allows normal drift on the existing ten-minute cadence. The book and market timestamps must still be within ten minutes. The source price must be newer than the prior observation. Missing, suspended or ambiguous quotes cannot prove absence. The first panel starts the side baseline. The model enforces a 36-hour to 15-minute pregame window and a 120-second receipt age. Delays and gaps can cause skips.
+
+### Deployment and recovery
+
+Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
+
+The runner seals its private model state with AES-256-GCM on the dedicated `cbb-first-quote-state-v1` data branch. Each update requires the previous branch revision. A separate `cbb-alert-ledger` branch holds hashed delivery claims across jobs. A definite rejection releases its claim. An ambiguous delivery retains the claim to prevent duplicates. Reruns can retry only the same current, unexpired receipt. Never reset these branches to recover from a failed job.
+
+For a new installation a random `CBB_STATE_KEY` secret of at least 32 characters may be supplied before the first cycle. With existing credentials the default key is derived from both Pushover secrets using HKDF. Preserve the key material. Before adding or changing the state key or rotating these credentials, pause CBB and migrate the snapshot with the original material first. Failed authentication stops analysis.
+
+Check the publisher's coverage counts, then the CBB job's matched, skipped and sent counts. Missing history, board staleness or source-clock warnings require investigation. Reconciled observations advance after accepted finals are released. The private repository contains the complete model and refresh documentation. The public `cbb-model-projections` feed keeps the original app format and includes the current policy version. No full model distributions or unencrypted model state are published.
+
+### Local checks
+
+Use Python 3.12 with the encryption dependency pinned in the CBB workflow. Run `PYTHONPATH=scripts python -m unittest discover -s tests -p 'test_*.py'` and `node --test tests/opening_model_adapter.test.mjs`. The CBB tests use local Git storage, simulated odds and mocked notifications.

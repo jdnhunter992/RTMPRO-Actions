@@ -1,25 +1,215 @@
-import json
-import tempfile
+import copy
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from scripts.dispatch_opening_models import dispatch
+from unittest.mock import Mock
+
+import notify_opening_markets as notify
+import publish_propline_game_odds as publisher
+from cbb_opening_evaluation import (
+    new_markets,
+    side_exclusions,
+    total_quote,
+    verify_receipt,
+)
+from cbb_poll import attach, build_panel, incomplete
+from dispatch_cbb_poll import dispatch
+from evaluate_cbb_openings import deliver
+
+NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+TIP = (NOW + timedelta(hours=8)).isoformat()
+
+
+def event():
+    def market(key, names, prices, points):
+        return dict(
+            key=key,
+            last_update=(NOW - timedelta(seconds=6)).isoformat(),
+            outcomes=[
+                dict(name=name, price=price, point=point)
+                for name, price, point in zip(names, prices, points)
+            ],
+        )
+
+    sides = ["Home", "Away"]
+    return dict(
+        id="e1",
+        home_team="Home",
+        away_team="Away",
+        commence_time=TIP,
+        bookmakers=[
+            dict(
+                key="draftkings",
+                last_update=(NOW - timedelta(seconds=3)).isoformat(),
+                markets=[
+                    market("spreads", sides, [-111, -109], [-2.5, 2.5]),
+                    market("h2h", sides, [-155, 130], [None, None]),
+                    market("totals", ["Over", "Under"], [-108, -112], [144.5, 144.5]),
+                ],
+            )
+        ],
+    )
+
+
+def panel(e):
+    return build_panel(
+        [e],
+        dict(
+            complete=True,
+            observed_at=NOW.isoformat(),
+            captured_at=(NOW - timedelta(seconds=1)).isoformat(),
+        ),
+        41,
+        publisher.selected_book_markets,
+        publisher._market_period_is_full_game,
+    )
+
+
+def state_for(e):
+    feed = dict(
+        schema_version=2,
+        generated_at=NOW.isoformat(),
+        games=[publisher.build_game_card_odds("ncaab", e, NOW.isoformat())],
+    )
+    state = {
+        "schema_version": 1,
+        "cbb_model_initialized_at": "baseline",
+        "initialized_sports": ["ncaab"],
+        "markets": {},
+    }
+    state = notify.detect(feed, None, None, state, {"ncaab"}, NOW)
+    attach(state, panel(e), NOW)
+    return state
 
 
 class CbbDispatchTests(unittest.TestCase):
-    def test_enrollment_and_new_totals_only(self):
-        now = datetime(2026, 12, 16, tzinfo=timezone.utc)
-        def row(key, market="total"):
-            return dict(alert_id=key, sport="ncaab", market=market, status="delivered",
-                        start_time=(now + timedelta(hours=5)).isoformat())
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
-            path.write_text(json.dumps(dict(schema_version=1, markets={"old": row("old")})))
-            calls = []
-            self.assertEqual(dispatch(path, "token", "owner/repo", calls.append, now, True, False), 0)
-            state = json.loads(path.read_text())
-            state["markets"].update(new=row("new"), spread=row("spread", "spread"))
-            path.write_text(json.dumps(state))
-            self.assertEqual(dispatch(path, "token", "owner/repo", calls.append, now, True, False), 1)
-            self.assertEqual(calls, [["new"]])
-            self.assertEqual(dispatch(path, "token", "owner/repo", calls.append, now, True, False), 0)
+    def test_three_markets_one_dispatch(self):
+        state = state_for(event())
+        env = state["cbb_receipt"]
+        calls = []
+        dispatch(state, "test/repo", "test", 41, send=calls.append, now=NOW)
+        self.assertEqual(calls, [{"receipt_id": env["id"]}])
+        data = verify_receipt(state, env["id"], NOW)
+        index = new_markets(data, state, {"e1": 1}, {})
+        self.assertEqual({k[2] for k in index}, {"moneyline", "spread", "total"})
+        self.assertEqual(side_exclusions(data["poll"], index), set())
+        row = index["e1", "draftkings", "total"]
+        game = dict(game_id=1, home_id=2, away_id=3, neutral=False, tipoff=TIP)
+        q = total_quote(row, game, data["poll"]["observed_at"], data["totals"][0][2])
+        self.assertEqual(
+            (q["total"], q["over_price"], q["under_price"]), (144.5, -108, -112)
+        )
+        self.assertEqual(q["observed_at"], NOW.isoformat())
+
+    def test_first_enrollment_suppresses_backlog_but_dispatches_panel(self):
+        e = event()
+        state = state_for(e)
+        del state["cbb_model_initialized_at"]
+        self.assertEqual(attach(state, panel(e), NOW), 0)
+        self.assertFalse(state["cbb_receipt"]["data"]["new_ids"])
+        self.assertEqual(
+            len(side_exclusions(state["cbb_receipt"]["data"]["poll"], {})), 2
+        )
+        calls = []
+        dispatch(state, "test/repo", "test", 41, send=calls.append, now=NOW)
+        self.assertEqual(len(calls), 1)
+
+    def test_quiet_poll_and_real_clocks(self):
+        e = event()
+        b = e["bookmakers"][0]
+        b["markets"] = []
+        p = panel(e)["poll"]
+        item = p["events"][0]["bookmakers"][0]
+        self.assertEqual(item["markets"], [])
+        self.assertEqual(item["last_update"], b["last_update"])
+        self.assertNotEqual(p["observed_at"], p["captured_at"])
+
+    def test_missing_clocks_and_suspension_do_not_create_false_absence(self):
+        e = event()
+        b = e["bookmakers"][0]
+        b["markets"][0]["outcomes"][0]["suspended"] = True
+        del b["markets"][1]["last_update"]
+        b["markets"][2]["closed"] = True
+        data = panel(e)
+        offers = {
+            m["key"]: m for m in data["poll"]["events"][0]["bookmakers"][0]["markets"]
+        }
+        self.assertTrue(offers["spreads"]["suspended"])
+        self.assertIsNone(offers["h2h"]["last_update"])
+        self.assertFalse(data["totals"])
+
+    def test_change_of_receipt_sequence_or_price_fails(self):
+        state = state_for(event())
+        for seq, seconds in ((42, 0), (41, 121)):
+            with self.assertRaises(ValueError):
+                dispatch(
+                    state,
+                    "test/repo",
+                    "test",
+                    seq,
+                    send=Mock(),
+                    now=NOW + timedelta(seconds=seconds),
+                )
+        changed = copy.deepcopy(state)
+        changed["cbb_receipt"]["data"]["totals"][0][2][0]["price"] = -105
+        with self.assertRaises(ValueError):
+            verify_receipt(changed, state["cbb_receipt"]["id"], NOW)
+        state["markets"][next(iter(state["markets"]))]["quote"]["home"]["price"] = -199
+        data = state["cbb_receipt"]["data"]
+        self.assertTrue(
+            side_exclusions(data["poll"], new_markets(data, state, {"e1": 1}, {}))
+        )
+
+    def test_partial_response_fails(self):
+        self.assertTrue(incomplete({"meta": {"total": 2}}, 1))
+        self.assertTrue(incomplete({"pagination": {"has_more": True}}, 1))
+        self.assertTrue(incomplete({"complete": False}, 1))
+
+    def test_failed_notification_and_retry(self):
+        alert = dict(
+            category="underdog_spread",
+            market="spread",
+            book="fanduel",
+            team="Home",
+            side="HOME",
+            price=-107,
+            line=4.5,
+            at=NOW.isoformat(),
+        )
+        game = dict(
+            home="Home",
+            away="Away",
+            home_score=71,
+            away_score=75,
+            home_spread=4,
+            tipoff=TIP,
+        )
+        q = [
+            dict(
+                alert=alert,
+                game=game,
+                title="FanDuel",
+                legacy_lines=[],
+                provider_tip=TIP,
+            )
+        ]
+        ledger = Mock()
+        send = Mock(return_value=True)
+        self.assertEqual(deliver(q, ledger, send, clock=lambda: NOW)["sent"], 1)
+        body = send.call_args.args[1]
+        self.assertIn("Home +4.5 (-107) FanDuel", body)
+        self.assertNotIn("moneyline", body.lower())
+        deliver(q, ledger, Mock(side_effect=TimeoutError), clock=lambda: NOW)
+        ledger.release.assert_not_called()
+        deliver(q, ledger, Mock(return_value=False), clock=lambda: NOW)
+        ledger.release.assert_called_once()
+        self.assertEqual(
+            deliver(q, ledger, send, clock=lambda: NOW + timedelta(minutes=3))[
+                "expired"
+            ],
+            1,
+        )
+        send.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

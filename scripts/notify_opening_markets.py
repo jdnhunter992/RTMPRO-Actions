@@ -280,6 +280,7 @@ def main():
     parser.add_argument("--current", type=Path)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--previous-history", type=Path)
+    parser.add_argument("--cbb-panel", type=Path)
     parser.add_argument("--sports", default="ncaab")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
@@ -291,6 +292,15 @@ def main():
             parser.error("detect requires --current, --previous and --previous-history")
         state = detect(read_json(args.current), read_json(args.previous, optional=True),
                        args.previous_history, read_json(args.state, optional=True), sports, now)
+        state.pop("cbb_receipt", None)
+        if os.environ.get("OPENING_CBB_MODEL_ENABLED") == "true" and args.cbb_panel:
+            panel = read_json(args.cbb_panel, optional=True)
+            if panel:
+                from cbb_poll import attach
+                count = attach(state, panel, now)
+                print(f"CBB model input has {count} new opening markets")
+            else:
+                print("::warning::CBB full panel unavailable. Skipping this analysis cycle.")
         write_json(args.state, state)
     else:
         deliver(args.state, os.environ.get("OPENING_MARKET_SLACK_WEBHOOK", "").strip(), now, sports=sports)

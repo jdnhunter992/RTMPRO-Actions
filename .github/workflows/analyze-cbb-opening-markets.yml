@@ -2,13 +2,18 @@ name: Analyze CBB opening markets
 on:
   workflow_dispatch:
     inputs:
-      alert_ids:
+      receipt_id:
+        description: SHA-256 of the published CBB receipt
         required: true
         type: string
 permissions:
   contents: write
+concurrency:
+  group: cbb-first-quote-v1
+  cancel-in-progress: false
 jobs:
   analyze:
+    if: ${{ github.ref == 'refs/heads/main' && vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -20,7 +25,13 @@ jobs:
         with:
           repository: jdnhunter992/RTM-PRO
           token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          ref: main
           path: app-model
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /models/cbb-opening/
+            /src/lib/ncaabTeamIdentity.js
+            /src/lib/ncaabTeamRankingsAliases.json
           persist-credentials: false
       - name: Read opening state
         uses: actions/checkout@v6
@@ -32,6 +43,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install authenticated encryption for cross-run CBB state
+        run: |
+          python -m pip install --quiet --disable-pip-version-check --only-binary=:all: cryptography==50.0.0
       - name: Download the latest private CBB board
         env:
           GH_TOKEN: ${{ secrets.MODEL_REPO_READ_TOKEN }}
@@ -40,16 +54,20 @@ jobs:
           run_id="$(gh run list --repo jdnhunter992/RTM-PRO --workflow refresh-cbb-opening-model.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
           test -n "$run_id" && test "$run_id" != null
           gh run download "$run_id" --repo jdnhunter992/RTM-PRO --name cbb-opening-board --dir "$RUNNER_TEMP/board"
-          unzip -q app-model/models/cbb-opening/CBB_Opening_Model.zip -d "$RUNNER_TEMP/model"
+          python app-model/models/cbb-opening/locked_bundle.py "$RUNNER_TEMP/model"
+          test -s "$RUNNER_TEMP/board/paper_sides.json"
+          test -s "$RUNNER_TEMP/board/live.json"
+          test -s "$RUNNER_TEMP/board/released.json"
       - name: Evaluate and notify
         env:
           GH_TOKEN: ${{ github.token }}
-          ALERT_IDS: ${{ inputs.alert_ids }}
+          CBB_RECEIPT_ID: ${{ inputs.receipt_id }}
+          CBB_STATE_KEY: ${{ secrets.CBB_STATE_KEY }}
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
         run: |
           set -euo pipefail
-          export CBB_MODEL_DIR="$RUNNER_TEMP/model/cbb_app"
+          export CBB_MODEL_DIR="$RUNNER_TEMP/model/CBB_Locked"
           test -n "$PUSHOVER_APP_TOKEN" && test -n "$PUSHOVER_USER_KEY"
           node scripts/resolve_cbb_markets.mjs "$RUNNER_TEMP/board/board.json" snapshot/opening-market-alerts/v1/state.json "$RUNNER_TEMP/matches.json"
-          python scripts/evaluate_cbb_openings.py "$RUNNER_TEMP/board/board.json" snapshot/opening-market-alerts/v1/state.json "$RUNNER_TEMP/matches.json"
+          python scripts/evaluate_cbb_openings.py "$RUNNER_TEMP/board" snapshot/opening-market-alerts/v1/state.json "$RUNNER_TEMP/matches.json"

@@ -26,6 +26,12 @@ def market_key(game_id, line, side):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def game_key(game_id, market):
+    if market not in ("spread", "total"):
+        raise ValueError("Invalid CBB alert market")
+    return hashlib.sha256(f"ncaab:one-per-game:{game_id}:{market}".encode()).hexdigest()
+
+
 def known_claims():
     # User reported receiving this play before the ledger was installed.
     return {market_key(401920813, 161.5, "OVER"): {
@@ -70,7 +76,7 @@ class Ledger:
         if status == 422 and self.request("GET", f"git/ref/heads/{BRANCH}")[0] != 200:
             raise RuntimeError("Ledger ref creation rejected")
 
-    def change(self, key, entry=None, release_owner=None):
+    def change(self, key, entry=None, release_owner=None, legacy=()):
         """Compare-and-swap the ledger file. True means this caller changed it."""
         self.ensure_branch()
         for attempt in range(10):
@@ -95,7 +101,7 @@ class Ledger:
                     return False
                 del claims[key]
             else:
-                if key in claims:
+                if key in claims or any(previous in claims for previous in legacy):
                     return False
                 claims[key] = entry
             content = base64.b64encode(json.dumps(
@@ -119,6 +125,19 @@ class Ledger:
         owner = str(uuid.uuid4())
         entry = {"owner": owner, "expires_at": (tip + timedelta(days=7)).isoformat()}
         return (key, owner) if self.change(key, entry=entry) else None
+
+    def claim_opening(self, game, result, legacy_lines=()):
+        market = result["market"]
+        key = game_key(game["game_id"], market)
+        old = set()
+        if market == "total":
+            for line in {*legacy_lines, result["line"]}:
+                for side in ("OVER", "UNDER"):
+                    old.add(market_key(game["game_id"], line, side))
+        tip = datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00"))
+        owner = str(uuid.uuid4())
+        entry = {"owner": owner, "expires_at": (tip + timedelta(days=7)).isoformat()}
+        return (key, owner) if self.change(key, entry=entry, legacy=old) else None
 
     def release(self, claim):
         key, owner = claim

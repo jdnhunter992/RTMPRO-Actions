@@ -9,15 +9,28 @@ const moduleSource = source.replace(alias, `const NCAAB_TEAMRANKINGS_ALIAS_IDS =
 const { ncaabTeamIdentity } = await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'));
 const board = JSON.parse(read(process.argv[2]));
 const state = JSON.parse(read(process.argv[3]));
-const ids = new Set((process.env.ALERT_IDS || '').split(',').filter(Boolean));
-const matches = {};
-for (const row of Object.values(state.markets)) {
-  if (!ids.has(row.alert_id) || row.sport !== 'ncaab' || row.market !== 'total') continue;
-  const away = ncaabTeamIdentity(row.away_team), home = ncaabTeamIdentity(row.home_team);
-  if (!/^\d+$/.test(away) || !/^\d+$/.test(home) || away === home) continue;
-  const candidates = Object.values(board.games).filter(g =>
-    String(g.away_id) === away && String(g.home_id) === home &&
-    Math.abs(Date.parse(g.tipoff) - Date.parse(row.start_time)) <= 15 * 60 * 1000);
-  if (candidates.length === 1) matches[row.alert_id] = candidates[0].game_id;
+const receipt = state.cbb_receipt;
+if (!receipt?.id || receipt.id !== process.env.CBB_RECEIPT_ID)
+  throw new Error('CBB dispatch does not match the published snapshot');
+const aliases = Object.create(null);
+const matches = Object.create(null);
+for (const event of receipt.data.poll.events) {
+  for (const team of [event.away_team, event.home_team]) {
+    const id = ncaabTeamIdentity(team);
+    if (typeof team === 'string' && !/^\d+$/.test(team) && /^[1-9]\d*$/.test(id)) {
+      aliases[team] = Number(id);
+    }
+  }
 }
-writeFileSync(process.argv[4], JSON.stringify(matches));
+for (const aid of receipt.data.new_ids) {
+  const row = state.markets[aid];
+  if (!row || row.sport !== 'ncaab' || row.period !== 'full_game') continue;
+  const away = aliases[row.away_team], home = aliases[row.home_team];
+  if (!away || !home || away === home) continue;
+  const candidates = Object.values(board.games).filter(g =>
+    ((g.away_id === away && g.home_id === home) ||
+      (g.away_id === home && g.home_id === away)) &&
+    Math.abs(Date.parse(g.tipoff) - Date.parse(row.start_time)) <= 15 * 60 * 1000);
+  if (candidates.length === 1) matches[aid] = candidates[0].game_id;
+}
+writeFileSync(process.argv[4], JSON.stringify({ aliases, matches }));

@@ -42,6 +42,20 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(ledger.release(first))
         self.assertIsNotNone(ledger.claim(game, result))
 
+    def test_both_spread_paths_share_one_game_claim(self):
+        ledger = FakeLedger()
+        game = {"game_id": 444, "tipoff": (datetime.now(UTC)+timedelta(hours=2)).isoformat()}
+        spread = {"market":"spread","line":-1.5,"category":"spread"}
+        self.assertIsNotNone(ledger.claim_opening(game,spread))
+        self.assertIsNone(ledger.claim_opening(game,spread | {"line":3,"category":"underdog_spread"}))
+        self.assertIsNotNone(ledger.claim_opening(game,{"market":"total","line":147.5}))
+
+    def test_previous_version_claim_stops_second_total(self):
+        ledger = FakeLedger()
+        game = {"game_id": 555, "tipoff": (datetime.now(UTC)+timedelta(hours=2)).isoformat()}
+        self.assertIsNotNone(ledger.claim(game,{"line":151.5,"side":"UNDER"}))
+        self.assertIsNone(ledger.claim_opening(game,{"market":"total","line":150.5},[151.5]))
+
     def test_known_play_key(self):
         self.assertIn(market_key("401920813", "161.50", "over"), known_claims())
 

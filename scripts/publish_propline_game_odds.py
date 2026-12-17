@@ -43,12 +43,16 @@ def slug(v):
     return re.sub(r'[^a-z0-9]+', '-', norm(v)).strip('-') or 'unknown'
 
 
-def request_json(url, key, timeout=60, retries=2):
+def request_json(url, key, timeout=60, retries=2, clocks=None):
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers={'X-API-Key': key, 'Accept': 'application/json'})
             with urllib.request.urlopen(req, timeout=timeout) as res:
-                return json.load(res)
+                captured = iso_now()
+                data = json.load(res)
+                if clocks is not None:
+                    clocks.update(captured_at=captured, observed_at=iso_now())
+                return data
         except urllib.error.HTTPError as exc:
             if exc.code in (400, 404, 409, 422):
                 return None
@@ -66,9 +70,14 @@ def request_json(url, key, timeout=60, retries=2):
     return None
 
 
-def fetch_current(provider, key):
+def fetch_current(provider, key, clocks=None):
     url = f'{API}/sports/{provider}/odds?' + urlencode({'markets': MARKETS})
-    body = request_json(url, key, timeout=65)
+    body = request_json(url, key, timeout=65, clocks=clocks)
+    if clocks is not None:
+        from cbb_poll import incomplete
+        clocks['complete'] = isinstance(body, list) or (
+            isinstance(body, dict) and isinstance(body.get('events'), list)
+            and not incomplete(body, len(body['events'])))
     if isinstance(body, list):
         return body
     if isinstance(body, dict) and isinstance(body.get('events'), list):
@@ -621,7 +630,20 @@ def main():
     summary = {}
     card_games = []
     for sport, provider in SPORTS.items():
-        events = fetch_current(provider, key)
+        capture = sport == 'ncaab' and os.environ.get('OPENING_CBB_MODEL_ENABLED') == 'true'
+        clocks = {} if capture else None
+        events = fetch_current(provider, key, clocks)
+        if capture:
+            # Preserve quiet books, suspensions and actual provider update times
+            # before the dashboard discards them. No extra PropLine request.
+            try:
+                from cbb_poll import build_panel, health
+                panel = build_panel(events, clocks, int(os.environ['GITHUB_RUN_NUMBER']),
+                                    selected_book_markets, _market_period_is_full_game)
+                health(panel)
+                write_json(root / 'cbb-panel.json', panel)
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+                print(f'::warning::CBB poll unavailable ({type(exc).__name__}). Skipping model for this receipt.')
         cutoff = datetime.now(timezone.utc) - timedelta(hours=KEEP_AFTER_HOURS)
         # Exclude expired events even when the upstream feed still returns them.
         events = [event for event in events if isinstance(event, dict)

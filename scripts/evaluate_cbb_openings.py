@@ -1,71 +1,178 @@
-"""Evaluate first-observed CBB totals with the supplied model and push signals."""
+"""Process one verified published receipt. No second odds request or bet placement."""
+
 import json
 import os
 import sys
-import urllib.parse
-import urllib.request
-from urllib.error import HTTPError
+import tempfile
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
-sys.path.insert(0, os.environ["CBB_MODEL_DIR"])
-from cbb import Model
 from alert_ledger import Ledger
-from cbb_opening_evaluation import evaluate_opening
 from cbb_alert_format import format_alert
+from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
+from cbb_poll import stamp
+from cbb_state import StateStore, key_material
 
-board, state_path, matches_path = map(Path, sys.argv[1:4])
-model = Model(board)
-state = json.loads(state_path.read_text())["markets"]
-matches = json.loads(matches_path.read_text())
-ids = set(filter(None, os.environ["ALERT_IDS"].split(",")))
-token, user = os.environ["PUSHOVER_APP_TOKEN"], os.environ["PUSHOVER_USER_KEY"]
-if not token or not user or not ids:
-    raise ValueError("Missing notification configuration or alert IDs")
-ledger = Ledger()
-counts = {"sent": 0, "pass": 0, "unmatched": 0, "invalid_or_stale": 0, "duplicate": 0}
-for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") or "", x)):
-    row = state.get(aid)
-    if not row or row.get("sport") != "ncaab" or row.get("market") != "total" or aid not in matches:
-        counts["unmatched"] += 1
-        continue
-    game = model.project(matches[aid])
-    q = dict(game_id=game["game_id"], home_id=game["home_id"], away_id=game["away_id"],
-             tipoff=game["tipoff"], neutral=game["neutral"],
-             market="full_game_total_including_ot", status="pregame", main=True,
-             observed_at=row["first_observed_at"], book=row["bookmaker_title"],
-             total=row["quote"]["over"]["line"], over_price=row["quote"]["over"]["price"],
-             under_price=row["quote"]["under"]["price"])
-    try:
-        result = evaluate_opening(model, q)
-    except (ValueError, KeyError, TypeError):
-        counts["invalid_or_stale"] += 1
-        continue
-    if result["side"] == "PASS":
-        counts["pass"] += 1
-        continue
-    claim = ledger.claim(game, result)
-    if claim is None:
-        counts["duplicate"] += 1
-        continue
-    message = format_alert(game, result, q["book"], (game["away"], game["home"]))
-    title, message = message.split("\n", 1)
-    data = urllib.parse.urlencode(dict(token=token, user=user, title=title, message=message)).encode()
-    request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            accepted = json.load(response).get("status") == 1
-    except HTTPError as exc:
-        # A definite rejection can be retried. An ambiguous timeout keeps
-        # the claim to avoid sending twice after an accepted request.
-        if 400 <= exc.code < 500 and exc.code != 408:
+
+def pushover(title, message):
+    body = urlencode(
+        {
+            "token": os.environ["PUSHOVER_APP_TOKEN"],
+            "user": os.environ["PUSHOVER_USER_KEY"],
+            "title": title,
+            "message": message,
+        }
+    ).encode()
+    request = Request(
+        "https://api.pushover.net/1/messages.json", data=body, method="POST"
+    )
+    with urlopen(request, timeout=15) as response:
+        return json.load(response).get("status") == 1
+
+
+def deliver(queue, ledger, send=pushover, *, clock=lambda: datetime.now(UTC)):
+    counts = Counter(sent=0)
+    for item in queue:
+        alert, game = item["alert"], item["game"]
+        msg = format_alert(game, alert, item["title"])
+        title, body = msg.split("\n", 1)
+        now = clock()
+        if not 0 <= (now - stamp(alert["at"])).total_seconds() <= 120 or min(
+            stamp(game["tipoff"]), stamp(item["provider_tip"])
+        ) - now < timedelta(minutes=15):
+            counts["expired"] += 1
+            continue
+        claim = ledger.claim_opening(game, alert, item["legacy_lines"])
+        if claim is None:
+            counts["duplicate"] += 1
+            continue
+        try:
+            ok = send(title, body)
+        except HTTPError as exc:
+            if 400 <= exc.code < 500 and exc.code != 408:
+                ledger.release(claim)
+            counts["delivery_error"] += 1
+            continue
+        except Exception:
+            # Keep ambiguous claims. A timeout can follow an accepted notification.
+            counts["delivery_unknown"] += 1
+            continue
+        if not ok:
             ledger.release(claim)
-        raise RuntimeError("Pushover delivery failed") from None
-    except Exception:
-        raise RuntimeError("Pushover delivery outcome unknown; claim retained") from None
-    if not accepted:
-        ledger.release(claim)
-        raise RuntimeError("Pushover rejected notification")
-    counts["sent"] += 1
-print(json.dumps(counts))
-if counts["unmatched"] or counts["invalid_or_stale"]:
-    print("Some markets were skipped because identity, timing, or inputs could not be verified.")
+            counts["delivery_error"] += 1
+            continue
+        counts["sent"] += 1
+        counts[alert["category"] + "_sent"] += 1
+    return counts
+
+
+def read(file):
+    return json.loads(Path(file).read_text())
+
+
+def process(boards, state, identities, receipt_id, store, ledger, *, send=pushover):
+    from first_receipt import VERSION, OpeningModel
+    from side_feed import ALIASES
+
+    if (
+        VERSION != POLICY
+        or read(boards / "projections.json")["model_version"] != POLICY
+    ):
+        raise ValueError("Unexpected model policy")
+    root = store.restore()
+    now = datetime.now(UTC)
+    data = verify_receipt(state, receipt_id, now)
+    poll = data["poll"]
+    last = root / "receipt.json"
+    previous = read(last) if last.exists() else None
+    counts = Counter()
+    if previous and previous["id"] == receipt_id:
+        # Same receipt can retry a definite rejection. The ledger owns delivery.
+        queue = previous["pending"]
+        counts["retried_receipt"] += 1
+    else:
+        if previous and previous["sequence"] >= poll["sequence"]:
+            raise ValueError("Superseded receipt")
+        if previous and previous["sequence"] + 1 != poll["sequence"]:
+            counts["poll_gap"] += 1
+        aliases = merge_aliases(read(ALIASES), identities["aliases"])
+        model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
+        if (
+            not timedelta(0)
+            <= now - stamp(model.totals.board["generated_at"])
+            <= timedelta(hours=24)
+        ):
+            raise ValueError("Stale score board")
+        release = read(boards / "released.json")
+        queue, stats = evaluate(
+            model, state, data, aliases, identities["matches"], release, now
+        )
+        counts.update(stats)
+        last.write_text(
+            json.dumps(
+                {"sequence": poll["sequence"], "id": receipt_id, "pending": queue},
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        )
+        # Publish all model state before any external send. A competing writer
+        # which loses the branch lease cannot notify or overwrite the winner.
+        store.save()
+    counts.update(deliver(queue, ledger, send))
+    print(
+        json.dumps(
+            {"policy": POLICY, "sequence": poll["sequence"], "counts": dict(counts)},
+            sort_keys=True,
+        )
+    )
+    if counts["poll_gap"] or counts["prior_older_than_ten_minutes"]:
+        print(
+            "::warning::Missing or delayed prior poll. Unsupported side openings were skipped."
+        )
+    if counts["stale_book_history"] or counts["unresolved_history"]:
+        print(
+            "::warning::Check the private settled slate and saved team history. No cutoff was fabricated."
+        )
+    if counts["expired"]:
+        print("::warning::Alert expired before delivery. No stale price was sent.")
+    if counts["delivery_error"] or counts["delivery_unknown"]:
+        raise RuntimeError("Some Pushover deliveries failed or are unconfirmed")
+    return counts
+
+
+def main():
+    boards, state_path, identities_path = map(Path, sys.argv[1:4])
+    sys.path[:0] = [
+        os.environ["CBB_MODEL_DIR"],
+        str(Path("app-model/models/cbb-opening").resolve()),
+    ]
+    with tempfile.TemporaryDirectory() as work:
+        store = StateStore(
+            work,
+            os.environ["GITHUB_REPOSITORY"],
+            os.environ["GH_TOKEN"],
+            key_material(),
+        )
+        process(
+            boards,
+            read(state_path),
+            read(identities_path),
+            os.environ["CBB_RECEIPT_ID"],
+            store,
+            Ledger(),
+        )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Public Actions logs must never contain a private fixture, path, secret or model data.
+        print(
+            f"::error::CBB opening analysis stopped ({type(exc).__name__}). Check receipt timing, board, encrypted state and delivery configuration."
+        )
+        sys.exit(1)
