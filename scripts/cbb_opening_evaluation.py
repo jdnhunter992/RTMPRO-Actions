@@ -163,6 +163,7 @@ def _opening_details(model, state, data, matches, new):
             "home": row.get("home_team", event.get("home_team", "Home")),
             "book": book, "book_title": row.get("bookmaker_title", book),
             "market": kind, "quote": quoted, "projection": projection,
+            "_quote": quote,
             "decision": "PASS",
             "reason": "No qualifying alert was selected."
         }
@@ -208,6 +209,8 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
                 entry["reason"] = f"{result['alerts'][0]['side']} passes: gap {diagnostic['gap']:+.1f} points; models agree; primary EV {diagnostic['mixed_ev']:.2%} and robust EV {diagnostic['lower_model_ev']:.2%} meet the combined rule."
             elif result["reason"] == "game_already_flagged":
                 entry["reason"] = "Another total for this game was already selected; one total alert per game."
+            elif result["reason"] == "already_seen":
+                entry["reason"] = "This game and book were already processed; duplicate opening suppressed."
             else:
                 failures = []
                 if abs(diagnostic["gap"]) < 4:
