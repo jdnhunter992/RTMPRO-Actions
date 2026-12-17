@@ -32,7 +32,7 @@ def verify_prior_source(model, season):
     # This static source vintage was downloaded and pinned separately because
     # Torvik blocks GitHub runner requests. Its original URL and exact digest
     # remain checked against the model's private accepted-source manifest.
-    snapshot = Path(__file__).resolve().parents[2] / "data" / "cbb" / f"{season}_preseason.json"
+    snapshot = Path(__file__).resolve().parents[1] / "data" / "cbb" / f"{season}_preseason.json"
     data = snapshot.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != entry["sha256"]:
