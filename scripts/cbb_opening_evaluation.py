@@ -199,7 +199,20 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
         except (ValueError, KeyError, TypeError) as exc:
             counts["invalid_total"] += 1
             if entry is not None:
-                entry["reason"] = f"Invalid or unavailable quote ({type(exc).__name__}); no total decision was made."
+                if isinstance(exc, ValueError) and str(exc) == "Review two-sided book margin":
+                    entry["reason"] = (
+                        "Quote rejected: combined implied probability exceeds the 120% limit "
+                        "(book margin is above 20%); no total decision was made."
+                    )
+                elif isinstance(exc, ValueError) and str(exc) == "Use American odds":
+                    entry["reason"] = "Quote rejected: prices must be valid American odds."
+                elif isinstance(exc, ValueError) and str(exc) == "Review total line":
+                    entry["reason"] = "Quote rejected: total line is outside the model's supported range."
+                else:
+                    entry["reason"] = (
+                        f"Invalid or unavailable quote ({type(exc).__name__}); "
+                        "no total decision was made."
+                    )
             continue
         alerts.extend(result["alerts"])
         counts["total_" + result["reason"]] += 1
