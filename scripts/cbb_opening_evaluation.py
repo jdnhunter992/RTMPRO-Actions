@@ -154,16 +154,27 @@ def _opening_details(model, state, data, matches, new):
             away, home = quote.get("away", {}), quote.get("home", {})
             quoted = f"{row.get('away_team', 'Away')} ML {away.get('price', '?')} / {row.get('home_team', 'Home')} ML {home.get('price', '?')}"
         projection = None
+        projection_error = None
         if game_id:
-            g = model.project(game_id)
-            projection = {k: g[k] for k in ("away", "home", "away_score", "home_score", "total", "home_spread", "away_spread")}
+            try:
+                g = model.project(game_id)
+                projection = {
+                    k: g[k]
+                    for k in (
+                        "away", "home", "away_score", "home_score",
+                        "total", "home_spread", "away_spread",
+                    )
+                }
+            except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+                # One bad matchup must not abort evaluation of the whole receipt.
+                projection_error = type(exc).__name__
         entry = {
             "game_id": game_id, "event_id": eid,
             "away": row.get("away_team", event.get("away_team", "Away")),
             "home": row.get("home_team", event.get("home_team", "Home")),
             "book": book, "book_title": row.get("bookmaker_title", book),
             "market": kind, "quote": quoted, "projection": projection,
-            "_quote": quote,
+            "_quote": quote, "_projection_error": projection_error,
             "decision": "PASS",
             "reason": "No qualifying alert was selected."
         }
@@ -199,7 +210,12 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
         except (ValueError, KeyError, TypeError) as exc:
             counts["invalid_total"] += 1
             if entry is not None:
-                if isinstance(exc, ValueError) and str(exc) == "Review two-sided book margin":
+                if entry.get("_projection_error"):
+                    entry["reason"] = (
+                        f"Projection unavailable ({entry['_projection_error']}); "
+                        "no total decision was made."
+                    )
+                elif isinstance(exc, ValueError) and str(exc) == "Review two-sided book margin":
                     entry["reason"] = (
                         "Quote rejected: combined implied probability exceeds the 120% limit "
                         "(book margin is above 20%); no total decision was made."
