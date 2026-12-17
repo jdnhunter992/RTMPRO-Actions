@@ -153,30 +153,16 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
     return queue
 
 
-def process_receipt(item, root, model_dir):
+def process_receipt(item, root, board, snapshot):
     state_path = Path(item["state_path"])
-    work = root / f"poll-{receipt_info(state_path, item['receipt_id'])[2]}"
-    work.mkdir(parents=True)
-    snapshot = work / "team-stats.json"
-    identities = work / "matches.json"
-    board = work / "board"
-
+    sequence = receipt_info(state_path, item["receipt_id"])[2]
+    identities = root / f"matches-{sequence}.json"
     run([
-        sys.executable, "scripts/prepare_cbb_snapshot.py",
-        "--repo", os.environ["GITHUB_REPOSITORY"],
-        "--publisher-run", item["publisher_run"],
-        "--state", str(state_path),
-        "--snapshot", str(snapshot),
-        "--identities", str(identities),
-    ], timeout=7200)
-    run([
-        sys.executable, "app-model/models/cbb-opening/build_boards_from_inputs.py",
-        str(snapshot), str(board),
-        "--runtime", str(model_dir),
-        "--app-model", "app-model/models/cbb-opening",
-    ], timeout=3600)
+        "node", "scripts/resolve_cbb_markets.mjs",
+        str(snapshot), str(state_path), str(identities),
+    ], timeout=300)
 
-    env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"], CBB_MODEL_DIR=str(model_dir))
+    env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"])
     subprocess.run(
         [
             sys.executable, "scripts/evaluate_cbb_openings.py",
@@ -209,8 +195,27 @@ def main():
             repo, args.publisher_run, args.receipt_id, args.state,
             token, root / "artifacts",
         )
+        current = queue[-1]
+        current_state = Path(current["state_path"])
+        snapshot = root / "team-stats.json"
+        current_identities = root / "current-matches.json"
+        board = root / "board"
+        run([
+            sys.executable, "scripts/prepare_cbb_snapshot.py",
+            "--repo", repo,
+            "--publisher-run", current["publisher_run"],
+            "--state", str(current_state),
+            "--snapshot", str(snapshot),
+            "--identities", str(current_identities),
+        ], timeout=7200)
+        run([
+            sys.executable, "app-model/models/cbb-opening/build_boards_from_inputs.py",
+            str(snapshot), str(board),
+            "--runtime", str(model_dir),
+            "--app-model", "app-model/models/cbb-opening",
+        ], timeout=3600)
         for item in queue:
-            process_receipt(item, root, model_dir)
+            process_receipt(item, root, board, snapshot)
 
 
 if __name__ == "__main__":
