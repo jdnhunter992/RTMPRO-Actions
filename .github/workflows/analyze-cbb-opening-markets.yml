@@ -20,6 +20,10 @@ jobs:
   analyze:
     if: ${{ github.ref == 'refs/heads/main' && vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
     timeout-minutes: 210
     steps:
       - uses: actions/checkout@v6

@@ -16,6 +16,7 @@ from alert_ledger import Ledger
 from cbb_alert_format import format_alert
 from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
 from cbb_state import StateStore, key_material
+from cbb_snapshot_provenance import verify_source
 from notify_opening_markets import send_slack
 
 
@@ -195,6 +196,7 @@ def process(
     ):
         raise ValueError("Unexpected model policy or incomplete decision boards")
     root = store.restore()
+    source = side_board["input_snapshot"]
     data = verify_receipt(state, receipt_id)
     poll = data["poll"]
     last = root / "receipt.json"
@@ -213,6 +215,7 @@ def process(
             raise ValueError(
                 "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
             )
+        verify_source(source, previous, root, side_board["generated_at"])
         aliases = merge_aliases(read(ALIASES), identities["aliases"])
         model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
         release = read(boards / "released.json")
@@ -252,6 +255,7 @@ def process(
                     "id": receipt_id,
                     "pending": queue,
                     "analysis": analysis,
+                    "model_source": source,
                     "pushover_validated": validated,
                 },
                 separators=(",", ":"),

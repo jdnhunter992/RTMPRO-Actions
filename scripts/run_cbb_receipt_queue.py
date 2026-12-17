@@ -216,6 +216,9 @@ def main():
             "--runtime", str(model_dir),
             "--app-model", "app-model/models/cbb-opening",
         ], timeout=3600)
+        run([
+            sys.executable, "scripts/stamp_cbb_boards.py", str(snapshot), str(board),
+        ], timeout=300)
         for item in queue:
             process_receipt(item, root, board, snapshot)
 
