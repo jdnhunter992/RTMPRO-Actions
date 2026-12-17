@@ -209,6 +209,9 @@ def process(
             raise ValueError("Superseded receipt")
         if previous and previous["sequence"] + 1 != poll["sequence"]:
             counts["poll_gap"] += 1
+            raise ValueError(
+                "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
+            )
         aliases = merge_aliases(read(ALIASES), identities["aliases"])
         model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
         release = read(boards / "released.json")
