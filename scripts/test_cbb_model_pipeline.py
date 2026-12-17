@@ -53,7 +53,7 @@ def main():
                 if kind == "total":
                     q = json.loads((MODEL_DIR / "example.json").read_text())
                     q.update({k:projection[k] for k in ("game_id","home_id","away_id","tipoff","neutral")})
-                    q.update(observed_at=data["generated_at"],total=projection["total"]-12)
+                    q.update(observed_at=data["generated_at"],total=round((projection["total"]-12)*2)/2)
                     alerts = model.total(q)["alerts"]
                     if alerts:
                         selected[kind]=(alerts[0],projection)
