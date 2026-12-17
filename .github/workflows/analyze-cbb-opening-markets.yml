@@ -6,7 +6,7 @@ on:
         required: true
         type: string
 permissions:
-  contents: read
+  contents: write
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -43,6 +43,7 @@ jobs:
           unzip -q app-model/models/cbb-opening/CBB_Opening_Model.zip -d "$RUNNER_TEMP/model"
       - name: Evaluate and notify
         env:
+          GH_TOKEN: ${{ github.token }}
           ALERT_IDS: ${{ inputs.alert_ids }}
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
