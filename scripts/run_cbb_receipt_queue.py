@@ -69,11 +69,12 @@ def download_state(repo, run_id, target):
     return files[0]
 
 
-def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, current_state):
+def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, artifact_root):
     needed = set(range(first_sequence, last_sequence))
     found = {}
     pages = 1
     current_run_id = int(publisher_run)
+    artifact_root.mkdir(parents=True, exist_ok=True)
     while needed and pages <= 25:
         response = run(
             [
@@ -91,32 +92,28 @@ def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, cu
             run_id = publisher.get("id")
             if not isinstance(run_id, int) or run_id >= current_run_id:
                 continue
-            with tempfile.TemporaryDirectory(prefix=f"cbb-artifact-{run_id}-") as target:
-                state_path = download_state(repo, run_id, target)
-                if state_path is None:
-                    continue
-                try:
-                    state, receipt_id, sequence = receipt_info(state_path)
-                except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError):
-                    continue
-                if sequence not in needed:
-                    continue
-                existing = found.get(sequence)
-                if existing and existing["receipt_id"] != receipt_id:
-                    raise RuntimeError(
-                        f"Multiple publisher receipts found for missing sequence {sequence}"
-                    )
-                saved_copy = Path(target) / f"state-{sequence}.json"
-                saved_copy.write_text(
-                    json.dumps(state, separators=(",", ":"), allow_nan=False),
-                    encoding="utf-8",
+            target = artifact_root / f"publisher-{run_id}"
+            target.mkdir(parents=True, exist_ok=True)
+            state_path = download_state(repo, run_id, target)
+            if state_path is None:
+                continue
+            try:
+                state, receipt_id, sequence = receipt_info(state_path)
+            except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError):
+                continue
+            if sequence not in needed:
+                continue
+            existing = found.get(sequence)
+            if existing and existing["receipt_id"] != receipt_id:
+                raise RuntimeError(
+                    f"Multiple publisher receipts found for missing sequence {sequence}"
                 )
-                found[sequence] = {
-                    "publisher_run": str(run_id),
-                    "receipt_id": receipt_id,
-                    "state_path": str(saved_copy),
-                }
-                needed.discard(sequence)
+            found[sequence] = {
+                "publisher_run": str(run_id),
+                "receipt_id": receipt_id,
+                "state_path": str(state_path),
+            }
+            needed.discard(sequence)
             if not needed:
                 break
         if len(runs) < 100:
@@ -130,7 +127,7 @@ def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, cu
     return found
 
 
-def receipt_queue(repo, publisher_run, receipt_id, current_state, token, app, user, state_key):
+def receipt_queue(repo, publisher_run, receipt_id, current_state, token, app, user, state_key, artifact_root):
     _, _, current_sequence = receipt_info(current_state, receipt_id)
     prior = previous_sequence(repo, token, app, user, state_key)
     if prior is None or current_sequence <= prior + 1:
@@ -145,7 +142,7 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, app, us
             f"CBB backlog is {count} receipts, above the safe per-run limit of {MAX_BACKFILL}"
         )
     missing = find_missing_receipts(
-        repo, publisher_run, prior + 1, current_sequence, current_state
+        repo, publisher_run, prior + 1, current_sequence, artifact_root
     )
     missing[current_sequence] = {
         "publisher_run": str(publisher_run),
@@ -187,10 +184,7 @@ def process_receipt(item, root, model_dir):
     ], timeout=3600)
 
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"], CBB_MODEL_DIR=str(model_dir))
-    run([
-        sys.executable, "scripts/evaluate_cbb_openings.py",
-        str(board), str(state_path), str(identities),
-    ], timeout=3600, check=True) if env == os.environ else subprocess.run(
+    subprocess.run(
         [
             sys.executable, "scripts/evaluate_cbb_openings.py",
             str(board), str(state_path), str(identities),
@@ -217,14 +211,14 @@ def main():
     if not args.publisher_run.isdecimal():
         raise ValueError("Invalid PropLine publisher run ID")
 
-    queue = receipt_queue(
-        repo, args.publisher_run, args.receipt_id, args.state,
-        token, app, user, state_key,
-    )
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     model_dir = runner_temp / "model" / "CBB_Locked"
     with tempfile.TemporaryDirectory(prefix="cbb-receipt-queue-") as work:
         root = Path(work)
+        queue = receipt_queue(
+            repo, args.publisher_run, args.receipt_id, args.state,
+            token, app, user, state_key, root / "artifacts",
+        )
         for item in queue:
             process_receipt(item, root, model_dir)
 
