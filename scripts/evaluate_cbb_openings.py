@@ -181,12 +181,18 @@ def process(
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
     from side_feed import ALIASES
 
+    live_board = read(boards / "live.json")
+    side_board = read(boards / "paper_sides.json")
     if (
         OPERATOR_SCOPE != "all_propline_v1"
         or VERSION != POLICY
-        or read(boards / "projections.json")["model_version"] != POLICY
+        or live_board.get("schema") != 2
+        or not live_board.get("games")
+        or side_board.get("schema") != 1
+        or side_board.get("mode") != "paper"
+        or not side_board.get("games")
     ):
-        raise ValueError("Unexpected model policy")
+        raise ValueError("Unexpected model policy or incomplete decision boards")
     root = store.restore()
     data = verify_receipt(state, receipt_id)
     poll = data["poll"]
