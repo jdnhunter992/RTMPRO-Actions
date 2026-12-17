@@ -317,7 +317,16 @@ if __name__ == "__main__":
         main()
     except Exception as exc:
         # Public Actions logs must never contain a private fixture, path, secret or model data.
-        print(
-            f"::error::CBB opening analysis stopped ({type(exc).__name__}). Check receipt identity, board, encrypted state and delivery configuration."
-        )
+        if isinstance(exc, ValueError) and str(exc) == (
+            "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
+        ):
+            print(
+                "::error::An earlier CBB opening receipt was not evaluated. "
+                "This poll was stopped to avoid silently skipping those markets."
+            )
+        else:
+            print(
+                f"::error::CBB opening analysis stopped ({type(exc).__name__}). "
+                "Check receipt identity, board, encrypted state and delivery configuration."
+            )
         sys.exit(1)
