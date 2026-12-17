@@ -10,7 +10,7 @@ import notify_opening_markets as notify
 import publish_propline_game_odds as publisher
 from cbb_opening_evaluation import (
     new_markets,
-    side_exclusions,
+    side_openings,
     total_quote,
     verify_receipt,
 )
@@ -108,7 +108,7 @@ class CbbDispatchTests(unittest.TestCase):
         self.assertEqual(
             {b["key"] for b in data["poll"]["events"][0]["bookmakers"]}, set(keys)
         )
-        self.assertFalse(side_exclusions(data["poll"], new))
+        self.assertEqual(len(side_openings(data["poll"], new)[1]), 2 * len(keys))
 
     def test_empty_shell_and_real_suspension(self):
         e = event()
@@ -146,15 +146,15 @@ class CbbDispatchTests(unittest.TestCase):
         state = state_for(event())
         env = state["cbb_receipt"]
         calls = []
-        dispatch(state, "test/repo", "test", 41, send=calls.append, now=NOW)
-        self.assertEqual(calls, [{"receipt_id": env["id"]}])
-        data = verify_receipt(state, env["id"], NOW)
+        dispatch(state, "test/repo", "test", 41, send=calls.append, publisher_run="777")
+        self.assertEqual(calls, [{"receipt_id": env["id"], "publisher_run": "777"}])
+        data = verify_receipt(state, env["id"])
         index = new_markets(data, state, {"e1": 1}, {})
         self.assertEqual({k[2] for k in index}, {"moneyline", "spread", "total"})
-        self.assertEqual(side_exclusions(data["poll"], index), set())
+        self.assertEqual(len(side_openings(data["poll"], index)[1]), 2)
         row = index["e1", "draftkings", "total"]
         game = dict(game_id=1, home_id=2, away_id=3, neutral=False, tipoff=TIP)
-        q = total_quote(row, game, data["poll"]["observed_at"], data["totals"][0][2])
+        q = total_quote(row, game, data["poll"]["observed_at"])
         self.assertEqual(
             (q["total"], q["over_price"], q["under_price"]), (144.5, -108, -112)
         )
@@ -167,10 +167,10 @@ class CbbDispatchTests(unittest.TestCase):
         self.assertEqual(attach(state, panel(e), NOW), 0)
         self.assertFalse(state["cbb_receipt"]["data"]["new_ids"])
         self.assertEqual(
-            len(side_exclusions(state["cbb_receipt"]["data"]["poll"], {})), 2
+            side_openings(state["cbb_receipt"]["data"]["poll"], {})[1], set()
         )
         calls = []
-        dispatch(state, "test/repo", "test", 41, send=calls.append, now=NOW)
+        dispatch(state, "test/repo", "test", 41, send=calls.append, publisher_run="777")
         self.assertEqual(len(calls), 1)
 
     def test_quiet_poll_and_real_clocks(self):
@@ -199,25 +199,28 @@ class CbbDispatchTests(unittest.TestCase):
 
     def test_change_of_receipt_sequence_or_price_fails(self):
         state = state_for(event())
-        for seq, seconds in ((42, 0), (41, 121)):
-            with self.assertRaises(ValueError):
-                dispatch(
-                    state,
-                    "test/repo",
-                    "test",
-                    seq,
-                    send=Mock(),
-                    now=NOW + timedelta(seconds=seconds),
-                )
+        with self.assertRaises(ValueError):
+            dispatch(state, "test/repo", "test", 42, publisher_run="777", send=Mock())
+        dispatch(state, "test/repo", "test", 41, publisher_run="777", send=Mock())
+        verify_receipt(state, state["cbb_receipt"]["id"])
         changed = copy.deepcopy(state)
         changed["cbb_receipt"]["data"]["totals"][0][2][0]["price"] = -105
         with self.assertRaises(ValueError):
-            verify_receipt(changed, state["cbb_receipt"]["id"], NOW)
-        state["markets"][next(iter(state["markets"]))]["quote"]["home"]["price"] = -199
+            verify_receipt(changed, state["cbb_receipt"]["id"])
+        changed = copy.deepcopy(state)
+        aid = changed["cbb_receipt"]["data"]["new_ids"][0]
+        changed["markets"][aid]["quote"] = {}
+        with self.assertRaises(ValueError):
+            verify_receipt(changed, state["cbb_receipt"]["id"])
         data = state["cbb_receipt"]["data"]
-        self.assertTrue(
-            side_exclusions(data["poll"], new_markets(data, state, {"e1": 1}, {}))
+        market = data["poll"]["events"][0]["bookmakers"][0]["markets"][0]
+        market["outcomes"][0]["price"] = -199
+        snapshot, _ = side_openings(
+            data["poll"], new_markets(data, state, {"e1": 1}, {})
         )
+        outcomes = snapshot["events"][0]["bookmakers"][0]["markets"][0]["outcomes"]
+        self.assertEqual([item["price"] for item in outcomes], [-155, 130])
+        self.assertEqual(market["outcomes"][0]["price"], -199)
 
     def test_partial_response_fails(self):
         self.assertTrue(incomplete({"meta": {"total": 2}}, 1))
@@ -233,7 +236,7 @@ class CbbDispatchTests(unittest.TestCase):
             side="HOME",
             price=-107,
             line=4.5,
-            at=NOW.isoformat(),
+            at=(NOW - timedelta(days=3)).isoformat(),
         )
         game = dict(
             home="Home",
@@ -254,21 +257,19 @@ class CbbDispatchTests(unittest.TestCase):
         ]
         ledger = Mock()
         send = Mock(return_value=True)
-        self.assertEqual(deliver(q, ledger, send, clock=lambda: NOW)["sent"], 1)
+        self.assertEqual(deliver(q, ledger, send)["sent"], 1)
         body = send.call_args.args[1]
         self.assertIn("Home +4.5 (-107) FanDuel", body)
         self.assertNotIn("moneyline", body.lower())
-        deliver(q, ledger, Mock(side_effect=TimeoutError), clock=lambda: NOW)
+        deliver(q, ledger, Mock(side_effect=TimeoutError))
         ledger.release.assert_not_called()
-        deliver(q, ledger, Mock(return_value=False), clock=lambda: NOW)
+        deliver(q, ledger, Mock(return_value=False))
         ledger.release.assert_called_once()
         self.assertEqual(
-            deliver(q, ledger, send, clock=lambda: NOW + timedelta(minutes=3))[
-                "expired"
-            ],
+            deliver(q, ledger, send)["sent"],
             1,
         )
-        send.assert_called_once()
+        self.assertEqual(send.call_count, 2)
 
 
 if __name__ == "__main__":

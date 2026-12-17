@@ -1,0 +1,40 @@
+name: Build fresh CBB projections
+description: Refresh accepted team history and produce paired private boards on the runner
+inputs:
+  model-token:
+    description: Read-only private model repository token
+    required: true
+  state:
+    description: Optional publisher snapshot for additional schedule dates
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v6
+      with:
+        repository: jdnhunter992/RTM-PRO
+        token: ${{ inputs.model-token }}
+        ref: main
+        path: app-model
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /models/cbb-opening/
+          /src/lib/ncaabTeamIdentity.js
+          /src/lib/ncaabTeamRankingsAliases.json
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - shell: bash
+      env:
+        OPENBLAS_NUM_THREADS: '1'
+        OMP_NUM_THREADS: '1'
+        STATE: ${{ inputs.state }}
+      run: |
+        set -euo pipefail
+        model="$(python app-model/models/cbb-opening/locked_bundle.py "$RUNNER_TEMP/model")"
+        python -m pip install --disable-pip-version-check -r "$model/requirements.txt"
+        args=(--model "$model" --output "$RUNNER_TEMP/board")
+        if [[ -n "$STATE" ]]; then args+=(--state "$STATE"); fi
+        # Keep private model output off the public Actions log.
+        python app-model/models/cbb-opening/refresh_locked.py "${args[@]}" >"$RUNNER_TEMP/refresh.log" 2>&1

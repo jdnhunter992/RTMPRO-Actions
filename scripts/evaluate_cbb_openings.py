@@ -5,7 +5,6 @@ import os
 import sys
 import tempfile
 from collections import Counter
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -14,7 +13,6 @@ from urllib.request import Request, urlopen
 from alert_ledger import Ledger
 from cbb_alert_format import format_alert
 from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
-from cbb_poll import stamp
 from cbb_state import StateStore, key_material
 
 
@@ -52,18 +50,12 @@ def pushover(title, message):
         return json.load(response).get("status") == 1
 
 
-def deliver(queue, ledger, send=pushover, *, clock=lambda: datetime.now(UTC)):
+def deliver(queue, ledger, send=pushover):
     counts = Counter(sent=0)
     for item in queue:
         alert, game = item["alert"], item["game"]
         msg = format_alert(game, alert, item["title"])
         title, body = msg.split("\n", 1)
-        now = clock()
-        if not 0 <= (now - stamp(alert["at"])).total_seconds() <= 120 or min(
-            stamp(game["tipoff"]), stamp(item["provider_tip"])
-        ) - now < timedelta(minutes=15):
-            counts["expired"] += 1
-            continue
         claim = ledger.claim_opening(game, alert, item["legacy_lines"])
         if claim is None:
             counts["duplicate"] += 1
@@ -113,8 +105,7 @@ def process(
     ):
         raise ValueError("Unexpected model policy")
     root = store.restore()
-    now = datetime.now(UTC)
-    data = verify_receipt(state, receipt_id, now)
+    data = verify_receipt(state, receipt_id)
     poll = data["poll"]
     last = root / "receipt.json"
     previous = read(last) if last.exists() else None
@@ -130,16 +121,20 @@ def process(
             counts["poll_gap"] += 1
         aliases = merge_aliases(read(ALIASES), identities["aliases"])
         model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
-        if (
-            not timedelta(0)
-            <= now - stamp(model.totals.board["generated_at"])
-            <= timedelta(hours=24)
-        ):
-            raise ValueError("Stale score board")
         release = read(boards / "released.json")
-        queue, stats = evaluate(
-            model, state, data, aliases, identities["matches"], release, now
-        )
+        try:
+            advanced = model.advance(release)
+        except ValueError:
+            # A disputed final cannot invalidate unrelated projections.
+            print(
+                "::warning::Unresolved book history. Keeping the last reconciled team observations."
+            )
+            counts["unresolved_history"] += 1
+            advanced = False
+        if advanced:
+            counts["advanced_history"] += 1
+            model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
+        queue, stats = evaluate(model, state, data, aliases, identities["matches"])
         counts.update(stats)
         validated = bool(previous and previous.get("pushover_validated"))
         if validate is not None and not validated:
@@ -180,16 +175,6 @@ def process(
             sort_keys=True,
         )
     )
-    if counts["poll_gap"] or counts["prior_older_than_ten_minutes"]:
-        print(
-            "::warning::Missing or delayed prior poll. Unsupported side openings were skipped."
-        )
-    if counts["stale_book_history"] or counts["unresolved_history"]:
-        print(
-            "::warning::Check the private settled slate and saved team history. No cutoff was fabricated."
-        )
-    if counts["expired"]:
-        print("::warning::Alert expired before delivery. No stale price was sent.")
     if counts["delivery_error"] or counts["delivery_unknown"]:
         raise RuntimeError("Some Pushover deliveries failed or are unconfirmed")
     return counts
@@ -225,6 +210,6 @@ if __name__ == "__main__":
     except Exception as exc:
         # Public Actions logs must never contain a private fixture, path, secret or model data.
         print(
-            f"::error::CBB opening analysis stopped ({type(exc).__name__}). Check receipt timing, board, encrypted state and delivery configuration."
+            f"::error::CBB opening analysis stopped ({type(exc).__name__}). Check receipt identity, board, encrypted state and delivery configuration."
         )
         sys.exit(1)

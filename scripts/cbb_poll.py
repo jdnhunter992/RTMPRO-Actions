@@ -178,7 +178,7 @@ def market_quote(book, event, kind, picked, full_game):
     updated = source.get("last_update")
     if not updated and all(x.get("last_update") for x in sides):
         updated = min((x["last_update"] for x in sides), key=stamp)
-    # Missing independent clocks stay missing. The scanner handles them as sightings.
+    # Preserve the raw source clocks separately from the receipt timestamp.
     return {"key": kind, "last_update": updated, "outcomes": outcomes}
 
 
@@ -279,7 +279,12 @@ def attach(state, panel, detection_time):
         if state["markets"][k]["market"] == "total"
     }
     totals = [r for r in panel["totals"] if (r[0], r[1]) in keys]
-    receipt = {"poll": poll, "new_ids": sorted(ids), "totals": totals}
+    receipt = {
+        "poll": poll,
+        "new_ids": sorted(ids),
+        "totals": totals,
+        "opening_digest": digest({k: state["markets"][k] for k in ids}),
+    }
     state["cbb_receipt"] = {"id": digest(receipt), "data": receipt}
     return len(ids)
 

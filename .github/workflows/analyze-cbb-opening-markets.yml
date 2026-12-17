@@ -2,62 +2,43 @@ name: Analyze CBB opening markets
 on:
   workflow_dispatch:
     inputs:
+      publisher_run:
+        description: PropLine publisher run containing the original state
+        required: true
+        type: string
       receipt_id:
         description: SHA-256 of the published CBB receipt
         required: true
         type: string
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: cbb-first-quote-v1
-  cancel-in-progress: false
+  queue: max
 jobs:
   analyze:
     if: ${{ github.ref == 'refs/heads/main' && vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check out private model and identity mapping
-        uses: actions/checkout@v6
+      - name: Read the dispatched opening state
+        uses: actions/download-artifact@v4
         with:
-          repository: jdnhunter992/RTM-PRO
-          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
-          ref: main
-          path: app-model
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /models/cbb-opening/
-            /src/lib/ncaabTeamIdentity.js
-            /src/lib/ncaabTeamRankingsAliases.json
-          persist-credentials: false
-      - name: Read opening state
-        uses: actions/checkout@v6
+          name: cbb-opening-state
+          path: snapshot/opening-market-alerts/v1
+          run-id: ${{ inputs.publisher_run }}
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/refresh-cbb
         with:
-          ref: propline-game-odds-data
-          path: snapshot
-          persist-credentials: false
-          sparse-checkout: opening-market-alerts/v1
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          model-token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          state: snapshot/opening-market-alerts/v1/state.json
       - name: Install authenticated encryption for cross-run CBB state
         run: |
           python -m pip install --quiet --disable-pip-version-check --only-binary=:all: cryptography==50.0.0
-      - name: Download the latest private CBB board
-        env:
-          GH_TOKEN: ${{ secrets.MODEL_REPO_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          run_id="$(gh run list --repo jdnhunter992/RTM-PRO --workflow refresh-cbb-opening-model.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          test -n "$run_id" && test "$run_id" != null
-          gh run download "$run_id" --repo jdnhunter992/RTM-PRO --name cbb-opening-board --dir "$RUNNER_TEMP/board"
-          python app-model/models/cbb-opening/locked_bundle.py "$RUNNER_TEMP/model"
-          test -s "$RUNNER_TEMP/board/paper_sides.json"
-          test -s "$RUNNER_TEMP/board/live.json"
-          test -s "$RUNNER_TEMP/board/released.json"
       - name: Evaluate and notify
         env:
           GH_TOKEN: ${{ github.token }}

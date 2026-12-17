@@ -50,31 +50,31 @@ alerts can work reliably.
 
 ## CBB opening model
 
-**Publish PropLine game odds JSON** retrieves the usual full-game markets once. With `OPENING_CBB_MODEL_ENABLED=true`, it records the NCAAB response before the dashboard filters it and binds the market IDs detected in this publication to that snapshot. After publication, it dispatches **Analyze CBB opening markets** with a SHA-256 receipt ID. A single invocation processes all new CBB openings. Quiet polls maintain the evidence of earlier availability. They do not produce alerts. A stale dispatch cannot consume a later snapshot.
+**Publish PropLine game odds JSON** retrieves the usual full-game markets once. With `OPENING_CBB_MODEL_ENABLED=true`, it records the NCAAB response before the dashboard filters it and binds the market IDs detected in this publication to that snapshot. After publication, it dispatches **Analyze CBB opening markets** with the publisher run ID and a SHA-256 receipt covering the panel and original records. The job reads the exact run artifact, even if a newer snapshot has been published. A single invocation processes all new CBB openings. Quiet polls maintain the evidence of earlier availability. They do not produce alerts. A stale dispatch cannot consume a later snapshot.
 
-The CBB action uses the paired boards from the latest successful private **Refresh CBB opening model** run and the private first-quote adapter. Only new, matched, full-game main markets including overtime can trigger an alert. The existing NBA workflow continues separately.
+The CBB action fetches team boxes, schedules, player and play-by-play histories and rebuilds both projection boards in the same job. It requests additional schedule dates found in the panel. The private adapter reconciles released finals and reloads updated book history before scoring. Only new, matched, full-game main markets including overtime can trigger an alert. The existing NBA workflow continues separately.
 
 * A total uses the first two-sided quote at the opening book.
 * A standard spread uses the line and payout that triggered the agreement.
-* A qualifying underdog moneyline can produce a positive-point spread at the best eligible payout in the same snapshot. No direct moneyline is sent.
+* A qualifying underdog moneyline can produce a positive-point spread at the same book’s original opening line and price. No direct moneyline is sent.
 
-All PropLine books can supply totals, spreads and the paired underdog signal. The model shops for an underdog spread across all eligible books in the same poll. A provider's appearance is recorded even when its price is unusable. Empty unsuspended market shells are treated as absent. New books start with no history of their own, then accumulate verified observations. No seven-book filter or fixed count applies. The earlier seven-book tests do not measure the performance of the expanded panel.
+All PropLine books can supply totals, spreads and the paired underdog signal. A provider's appearance is recorded even when its price is unusable. Empty unsuspended market shells are treated as absent. New books start with no history of their own, then accumulate verified observations. No seven-book filter or fixed count applies. The earlier seven-book tests do not measure the performance of the expanded panel.
 
 The entry policy is `CBB-locked-3-first-quote-v1`. No follow-up request is made. A game can have one total and one spread across all books and both spread paths. Equal-time decisions favor the standard spread. There are no orders. First observed prices may change before the notification arrives.
 
-A valid side opener requires evidence of earlier absence, including a matching previous poll within 12 minutes. This allows normal drift on the existing ten-minute cadence. The book and market timestamps must still be within ten minutes. The source price must be newer than the prior observation. Missing, suspended or ambiguous quotes cannot prove absence. The first panel starts the side baseline. The model enforces a 36-hour to 15-minute pregame window and a 120-second receipt age. Delays and gaps can cause skips.
+PropLine identifies the first listing at each book. Neither previous poll timing nor the age of a receipt, projection, history or notification determines eligibility. The team pair and scheduled tip identify the fixture. The tip comparison distinguishes fixtures and imposes no minimum time to tipoff. Quoted prices are never rechecked or shopped before delivery.
 
 ### Deployment and recovery
 
-Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
+Deploy the private opening adapter and opening.patch before the Actions workflows. Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
 
 The first successful recipient validation uses the Pushover user validation endpoint without sending a test notification. Accepted alert deliveries appear in the job’s sent counts.
 
-The runner seals its private model state with AES-256-GCM on the dedicated `cbb-first-quote-state-v1` data branch. Each update requires the previous branch revision. A separate `cbb-alert-ledger` branch holds hashed delivery claims across jobs. A definite rejection releases its claim. An ambiguous delivery retains the claim to prevent duplicates. Reruns can retry only the same current, unexpired receipt. Never reset these branches to recover from a failed job.
+The runner seals its private model state with AES-256-GCM on the dedicated `cbb-first-quote-state-v1` data branch. Each update requires the previous branch revision. A separate `cbb-alert-ledger` branch holds hashed delivery claims across jobs. A definite rejection releases its claim. An ambiguous delivery retains the claim to prevent duplicates. Reruns can retry only the most recently processed receipt. Never reset these branches to recover from a failed job.
 
 For a new installation a random `CBB_STATE_KEY` secret of at least 32 characters may be supplied before the first cycle. With existing credentials the default key is derived from both Pushover secrets using HKDF. Preserve the key material. Before adding or changing the state key or rotating these credentials, pause CBB and migrate the snapshot with the original material first. Failed authentication stops analysis.
 
-Check the publisher's coverage counts, then the CBB job's matched, skipped and sent counts. Missing history, board staleness or source-clock warnings require investigation. Reconciled observations advance after accepted finals are released. The private repository contains the complete model and refresh documentation. The public `cbb-model-projections` feed keeps the original app format and includes the current policy version. No full model distributions or unencrypted model state are published.
+Check the publisher's coverage counts, then the CBB job's matched, skipped and sent counts. Investigate unresolved finals or failed data refreshes. Reconciled observations advance after accepted finals are released. The private repository contains the complete model and refresh documentation. The public `cbb-model-projections` feed keeps the original app format and includes the current policy version. No full model distributions or unencrypted model state are published.
 
 ### Local checks
 

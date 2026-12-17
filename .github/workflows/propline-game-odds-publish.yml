@@ -133,6 +133,15 @@ jobs:
           fi
           python ../action/scripts/snapshot_git.py publish --advance-local-head --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard' "${state_paths[@]}"
 
+      - name: Preserve the exact opening state for delayed analysis
+        if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cbb-opening-state
+          path: data/opening-market-alerts/v1/state.json
+          if-no-files-found: error
+          overwrite: true
+
       - name: Send the just-published CBB opening snapshot to the model
         if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
         continue-on-error: true

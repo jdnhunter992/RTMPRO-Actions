@@ -4,13 +4,12 @@ import argparse
 import json
 import os
 import urllib.request
-from datetime import datetime, timezone
 from pathlib import Path
 
-from cbb_poll import digest, stamp
+from cbb_poll import digest
 
 
-def dispatch(state, repo, token, sequence, *, send=None, now=None):
+def dispatch(state, repo, token, sequence, *, publisher_run, send=None):
     envelope = state.get("cbb_receipt")
     if not envelope:
         raise ValueError("No CBB receipt available")
@@ -23,12 +22,9 @@ def dispatch(state, repo, token, sequence, *, send=None, now=None):
         or state["schema_version"] != 1
     ):
         raise ValueError("Refusing a different or incomplete publisher run")
-    now = now or datetime.now(timezone.utc)
-    if not 0 <= (now - stamp(poll["observed_at"])).total_seconds() <= 120:
-        raise ValueError("Refusing an expired poll")
     if not token:
         raise ValueError("Missing workflow token")
-    inputs = {"receipt_id": envelope["id"]}
+    inputs = {"receipt_id": envelope["id"], "publisher_run": publisher_run}
     if send:
         send(inputs)
     else:
@@ -61,4 +57,5 @@ if __name__ == "__main__":
         os.environ["GITHUB_REPOSITORY"],
         os.environ["GH_TOKEN"],
         int(os.environ["GITHUB_RUN_NUMBER"]),
+        publisher_run=os.environ["GITHUB_RUN_ID"],
     )

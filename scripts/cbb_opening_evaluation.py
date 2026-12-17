@@ -1,16 +1,14 @@
 """Bind alerts to this exact PropLine receipt and its new opening rows."""
 
+import copy
 from collections import Counter, defaultdict
-from datetime import date, timedelta
-from zoneinfo import ZoneInfo
 
 from cbb_poll import MARKETS, canonical, digest, stamp
 
-EAST = ZoneInfo("America/New_York")
 POLICY = "CBB-locked-3-first-quote-v1"
 
 
-def verify_receipt(state, expected, now):
+def verify_receipt(state, expected):
     env = state["cbb_receipt"]
     data = env["data"]
     poll = data["poll"]
@@ -18,18 +16,14 @@ def verify_receipt(state, expected, now):
         state["schema_version"] != 1
         or env["id"] != expected
         or digest(data) != expected
+        or digest({k: state["markets"][k] for k in data["new_ids"]})
+        != data["opening_digest"]
         or poll["complete"] is not True
         or poll["including_ot"] is not True
         or set(poll["markets"]) != set(MARKETS)
         or type(poll["sequence"]) is not int
     ):
         raise ValueError("Wrong CBB receipt")
-    seen = stamp(poll["observed_at"])
-    if not (
-        0 <= (now - seen).total_seconds() <= 120
-        and 0 <= (seen - stamp(poll["captured_at"])).total_seconds() <= 60
-    ):
-        raise ValueError("Expired CBB receipt")
     return data
 
 
@@ -93,41 +87,34 @@ def new_markets(data, state, matches, resolved):
     return {k: v for k, v in index.items() if v is not None}
 
 
-def side_exclusions(poll, openings):
-    """Current prices may be shopped. Only new openings can originate a signal."""
-    excluded = set()
-    for event in poll["events"]:
+def side_openings(poll, openings):
+    """Overlay immutable first quotes. Keep other observations for team history only."""
+    snapshot = copy.deepcopy(poll)
+    eligible = set()
+    for event in snapshot["events"]:
         for book in event["bookmakers"]:
-            for m in book["markets"]:
-                key = event["id"], book["key"], MARKETS[m["key"]]
+            for market in book["markets"]:
+                key = event["id"], book["key"], MARKETS[market["key"]]
                 row = openings.get(key)
-                if not row or m.get("suspended") or not m.get("outcomes"):
-                    excluded.add(key)
+                if not row:
                     continue
-                quotes = {z["name"]: z for z in m["outcomes"]}
-                for side in ("away", "home"):
-                    offer = quotes[event[side + "_team"]]
-                    observed = row["quote"][side]
-                    if offer["price"] != observed["price"] or offer.get(
-                        "point"
-                    ) != observed.get("line"):
-                        excluded.add(key)
-    return excluded
+                quote = row["quote"]
+                market["outcomes"] = [
+                    dict(
+                        name=event[side + "_team"],
+                        price=quote[side]["price"],
+                        point=quote[side].get("line"),
+                    )
+                    for side in ("home", "away")
+                ]
+                eligible.add(key)
+    return snapshot, eligible
 
 
-def total_quote(row, game, observed, checked):
+def total_quote(row, game, observed):
     over, under = row["quote"]["over"], row["quote"]["under"]
-    if over["line"] != under["line"] or checked != [
-        {"name": k, "price": v["price"], "point": v["line"]}
-        for k, v in (("over", over), ("under", under))
-    ]:
-        raise ValueError("Total is unavailable or changed")
-    if (
-        not timedelta(minutes=15)
-        <= stamp(row["start_time"]) - stamp(observed)
-        <= timedelta(hours=36)
-    ):
-        raise ValueError("Outside provider window")
+    if over["line"] != under["line"]:
+        raise ValueError("Unpaired total")
     return {
         **{k: game[k] for k in ("game_id", "home_id", "away_id", "tipoff", "neutral")},
         "market": "full_game_total_including_ot",
@@ -142,12 +129,11 @@ def total_quote(row, game, observed, checked):
     }
 
 
-def evaluate(model, state, data, aliases, resolved, release, now):
+def evaluate(model, state, data, aliases, resolved):
     poll = data["poll"]
     seen = stamp(poll["observed_at"])
     matches = fixture_index(model.totals.board["games"], aliases, poll["events"])
     new = new_markets(data, state, matches, resolved)
-    checked = {(eid, book): quote for eid, book, quote in data["totals"]}
     counts = Counter(
         openings=len(data["new_ids"]), unmatched=len(data["new_ids"]) - len(new)
     )
@@ -157,9 +143,7 @@ def evaluate(model, state, data, aliases, resolved, release, now):
             continue
         try:
             game = model.project(matches[eid])
-            q = total_quote(
-                row, game, poll["observed_at"], checked.get((eid, row["bookmaker"]))
-            )
+            q = total_quote(row, game, poll["observed_at"])
             result = model.total(q)
         except (ValueError, KeyError, TypeError):
             counts["invalid_total"] += 1
@@ -167,25 +151,14 @@ def evaluate(model, state, data, aliases, resolved, release, now):
         alerts.extend(result["alerts"])
         counts["total_" + result["reason"]] += 1
 
-    # A lag in reconciled book history must not disable otherwise valid totals.
-    day = seen.astimezone(EAST).date()
-    teams = model._scanner.model.memory
-    stale = (day - date.fromisoformat(teams["through"])).days > 2
-    if stale:
-        counts["stale_book_history"] += 1
-    else:
-        result = model.sides(poll, excluded=side_exclusions(poll, new))
-        if result["version"] != POLICY:
-            raise ValueError("Wrong CBB decision policy")
-        alerts.extend(result["alerts"])
-        counts.update(result["reasons"])
-        counts["matched_games"] = result.get("matched", 0)
-        counts["registered_books"] = result["registered_books"]
-    try:
-        if model.advance(release):
-            counts["advanced_history"] += 1
-    except ValueError:
-        counts["unresolved_history"] += 1
+    snapshot, eligible = side_openings(poll, new)
+    result = model.sides(snapshot, openings=eligible)
+    if result["version"] != POLICY:
+        raise ValueError("Wrong CBB decision policy")
+    alerts.extend(result["alerts"])
+    counts.update(result["reasons"])
+    counts["matched_games"] = result.get("matched", 0)
+    counts["registered_books"] = result["registered_books"]
 
     titles = {b["key"]: b.get("title") for e in poll["events"] for b in e["bookmakers"]}
     titles.update(
@@ -228,10 +201,8 @@ def evaluate(model, state, data, aliases, resolved, release, now):
             for e in poll["events"]
             if matches.get(e["id"]) == gid
         ]
-        if len(starts) != 1 or min(starts[0], stamp(game["tipoff"])) - now < timedelta(
-            minutes=15
-        ):
-            counts["ambiguous_or_too_late"] += 1
+        if len(starts) != 1:
+            counts["ambiguous_fixture"] += 1
             continue
         out.append(
             {
