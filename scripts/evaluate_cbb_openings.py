@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter
 from pathlib import Path
 from urllib.error import HTTPError
@@ -316,7 +317,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        # Public Actions logs must never contain a private fixture, path, secret or model data.
+        # Never expose exception text, fixture names, filesystem paths, or secrets.
         if isinstance(exc, ValueError) and str(exc) == (
             "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
         ):
@@ -325,8 +326,10 @@ if __name__ == "__main__":
                 "This poll was stopped to avoid silently skipping those markets."
             )
         else:
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            source = Path(frame.filename).name
             print(
-                f"::error::CBB opening analysis stopped ({type(exc).__name__}). "
-                "Check receipt identity, board, encrypted state and delivery configuration."
+                f"::error::CBB opening analysis stopped ({type(exc).__name__}) "
+                f"at {source}:{frame.lineno} in {frame.name}."
             )
         sys.exit(1)
