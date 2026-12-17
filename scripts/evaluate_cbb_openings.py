@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 from urllib.error import HTTPError
@@ -14,6 +15,7 @@ from alert_ledger import Ledger
 from cbb_alert_format import format_alert
 from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
 from cbb_state import StateStore, key_material
+from notify_opening_markets import send_slack
 
 
 def validate_pushover():
@@ -80,6 +82,66 @@ def deliver(queue, ledger, send=pushover):
     return counts
 
 
+
+def _projection_text(projection):
+    if not projection:
+        return "Unavailable (no unique supported matchup)"
+    return (
+        f"{projection['away']} {projection['away_score']:.1f} @ "
+        f"{projection['home']} {projection['home_score']:.1f} | "
+        f"total {projection['total']:.1f} | "
+        f"spread {projection['home']} {projection['home_spread']:+.1f}"
+    )
+
+
+def cbb_summary_messages(analysis, receipt_id, sequence, delivery):
+    takes = sum(row.get("decision") == "TAKE" for row in analysis)
+    header = (
+        f"*CBB opening analysis complete* · poll {sequence} · receipt `{receipt_id[:12]}`\n"
+        f"New markets received: {len(analysis)} · take decisions: {takes} · "
+        f"Pushover accepted: {delivery.get('sent', 0)}"
+    )
+    blocks = []
+    for row in analysis:
+        matchup = f"{row['away']} @ {row['home']}"
+        blocks.append(
+            f"*{matchup} · {row['book_title']} · {row['market'].upper()}*\n"
+            f"Quote: {row['quote']}\n"
+            f"Projection: {_projection_text(row.get('projection'))}\n"
+            f"Decision: *{row['decision']}* — {row['reason']}"
+        )
+    if not blocks:
+        blocks = ["No new opening markets were detected in this receipt."]
+    limit = 3000
+    chunks, current = [], []
+    for block in blocks:
+        candidate = "\n\n".join(current + [block])
+        if current and len(header) + len(candidate) + 40 > limit:
+            chunks.append("\n\n".join(current))
+            current = [block]
+        else:
+            current.append(block)
+    if current:
+        chunks.append("\n\n".join(current))
+    total = len(chunks)
+    return [
+        f"{header}\n_Part {i} of {total}_\n\n{chunk}"
+        for i, chunk in enumerate(chunks, 1)
+    ]
+
+
+def send_cbb_summary(analysis, receipt_id, sequence, delivery, *, webhook=None, post=send_slack):
+    webhook = (webhook if webhook is not None else os.environ.get("OPENING_MARKET_SLACK_WEBHOOK", "")).strip()
+    if not webhook:
+        raise RuntimeError("OPENING_MARKET_SLACK_WEBHOOK is not configured")
+    messages = cbb_summary_messages(analysis, receipt_id, sequence, delivery)
+    for index, message in enumerate(messages):
+        if index:
+            time.sleep(1.1)
+        post(webhook, message)
+    return len(messages)
+
+
 def read(file):
     return json.loads(Path(file).read_text())
 
@@ -94,6 +156,7 @@ def process(
     *,
     send=pushover,
     validate=None,
+    send_summary=send_cbb_summary,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
     from side_feed import ALIASES
@@ -113,6 +176,7 @@ def process(
     if previous and previous["id"] == receipt_id:
         # Same receipt can retry a definite rejection. The ledger owns delivery.
         queue = previous["pending"]
+        analysis = previous.get("analysis", [])
         counts["retried_receipt"] += 1
     else:
         if previous and previous["sequence"] >= poll["sequence"]:
@@ -134,7 +198,10 @@ def process(
         if advanced:
             counts["advanced_history"] += 1
             model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
-        queue, stats = evaluate(model, state, data, aliases, identities["matches"])
+        analysis = []
+        queue, stats = evaluate(
+            model, state, data, aliases, identities["matches"], audit=analysis
+        )
         counts.update(stats)
         validated = bool(previous and previous.get("pushover_validated"))
         if validate is not None and not validated:
@@ -154,6 +221,7 @@ def process(
                     "sequence": poll["sequence"],
                     "id": receipt_id,
                     "pending": queue,
+                    "analysis": analysis,
                     "pushover_validated": validated,
                 },
                 separators=(",", ":"),
@@ -163,7 +231,16 @@ def process(
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
-    counts.update(deliver(queue, ledger, send))
+    delivery = deliver(queue, ledger, send)
+    counts.update(delivery)
+    try:
+        counts["slack_summary_parts"] = send_summary(
+            analysis, receipt_id, poll["sequence"], delivery
+        )
+    except Exception as exc:
+        # Never include webhook-related exception text in public workflow logs.
+        print(f"::error::CBB Slack summary failed ({type(exc).__name__}).")
+        counts["slack_summary_error"] += 1
     print(
         json.dumps(
             {
@@ -177,6 +254,8 @@ def process(
     )
     if counts["delivery_error"] or counts["delivery_unknown"]:
         raise RuntimeError("Some Pushover deliveries failed or are unconfirmed")
+    if counts["slack_summary_error"]:
+        raise RuntimeError("The Slack completion summary was not acknowledged")
     return counts
 
 
