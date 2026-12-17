@@ -312,5 +312,6 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
             elif entry["market"] == "moneyline":
                 entry["reason"] = "PASS as a direct moneyline: this market is signal-only; qualifying underdog signals route to positive-point spreads."
             entry.pop("_row", None)
+            entry.pop("_quote", None)
         audit.extend(audit_rows)
     return out, counts
