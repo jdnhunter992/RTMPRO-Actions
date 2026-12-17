@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, os.environ["CBB_MODEL_DIR"])
 from cbb import Model
 from cbb_opening_evaluation import evaluate_opening
-from cbb_alert_format import format_alert, team_codes
+from cbb_alert_format import format_alert
 
 board, state_path, matches_path = map(Path, sys.argv[1:4])
 model = Model(board)
@@ -44,7 +44,7 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
     if game["game_id"] in seen_games:
         counts["duplicate"] += 1
         continue
-    message = format_alert(game, result, q["book"], team_codes(game))
+    message = format_alert(game, result, q["book"], (game["away"], game["home"]))
     title, message = message.split("\n", 1)
     data = urllib.parse.urlencode(dict(token=token, user=user, title=title, message=message)).encode()
     request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
