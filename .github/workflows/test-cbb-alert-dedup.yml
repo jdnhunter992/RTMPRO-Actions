@@ -1,0 +1,40 @@
+name: Test CBB alert deduplication
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test ledger without sending notifications
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m unittest discover -s tests -p test_alert_ledger.py -v
+          PYTHONPATH=scripts python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import UTC, datetime, timedelta
+          from uuid import uuid4
+          from alert_ledger import Ledger
+          game = {"game_id": "ledger-test-" + str(uuid4()),
+                  "tipoff": (datetime.now(UTC) + timedelta(hours=1)).isoformat()}
+          result = {"line": 161.5, "side": "OVER"}
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              claims = list(pool.map(lambda _: Ledger().claim(game, result), range(3)))
+          winners = [claim for claim in claims if claim is not None]
+          if len(winners) != 1:
+              raise SystemExit("Concurrent claim test failed")
+          if not Ledger().release(winners[0]):
+              raise SystemExit("Test claim cleanup failed")
+          known = {"game_id": 401920813, "tipoff": "2026-12-18T00:00:00+00:00"}
+          # The reported play is pre-seeded until its game has passed.
+          if datetime.now(UTC) < datetime(2026, 12, 25, tzinfo=UTC):
+              if Ledger().claim(known, result) is not None:
+                  raise SystemExit("Previously received play was not suppressed")
+          print("Cross-run ledger and concurrent duplicate suppression passed.")
+          PY
