@@ -52,7 +52,21 @@ alerts can work reliably.
 
 **Publish PropLine game odds JSON** retrieves the usual full-game markets once. With `OPENING_CBB_MODEL_ENABLED=true`, it records the NCAAB response before the dashboard filters it and binds the market IDs detected in this publication to that snapshot. After publication, it dispatches **Analyze CBB opening markets** with the publisher run ID and a SHA-256 receipt covering the panel and original records. The job reads the exact run artifact, even if a newer snapshot has been published. A single invocation processes all new CBB openings. Quiet polls maintain the evidence of earlier availability. They do not produce alerts. A stale dispatch cannot consume a later snapshot.
 
-The CBB action fetches team boxes, schedules, player and play-by-play histories and rebuilds both projection boards in the same job. It requests additional schedule dates found in the panel. The private adapter reconciles released finals and reloads updated book history before scoring. Only new, matched, full-game main markets including overtime can trigger an alert. The existing NBA workflow continues separately.
+The analysis loads the NCAAB Team Stats `ncaab-prop-center/v1/latest.json` from
+the `ncaab-prop-center-data` branch. Its `cbbModel` section contains the
+pregame inputs for each ESPN fixture. The private runtime reconstructs the
+decision boards from those inputs without requesting basketball or odds feeds
+during analysis. The publisher checks the reconstructed forecasts and probability
+distributions against the source model before publishing.
+
+If the snapshot is missing, over 24 hours old, incompatible, or lacks an exact
+match for an opening, analysis dispatches NCAAB Team Stats with the original
+PropLine run ID. That publisher includes the receipt's fixture dates, and analysis
+waits for its successful publication. Unresolved matches or an unsuccessful
+refresh stop analysis with an error. The original opening prices remain unchanged.
+The existing private adapter reconciles released finals and reloads updated book
+history before scoring. Only new, matched, full-game main markets including
+overtime can trigger an alert. The existing NBA workflow continues separately.
 
 * A total uses the first two-sided quote at the opening book.
 * A standard spread uses the line and payout that triggered the agreement.
@@ -66,7 +80,12 @@ PropLine identifies the first listing at each book. Neither previous poll timing
 
 ### Deployment and recovery
 
-Deploy the private opening adapter and opening.patch before the Actions workflows. Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
+Deploy the private opening adapter, opening.patch, and
+`models/cbb-opening/build_boards_from_inputs.py` to RTM-PRO main before the
+Actions workflows. Run NCAAB Team Stats once to publish the new snapshot, or
+allow analysis to refresh it on demand. The Actions workflow token needs Actions write access to dispatch and wait for
+Team Stats, and Contents write access for the existing state and ledger.
+Keep the existing Pushover secrets and `MODEL_REPO_READ_TOKEN` with Contents and Actions read access on RTM-PRO. Preserve the existing publisher schedule and `OPENING_CBB_MODEL_ENABLED` switch. No second paid odds feed is used. Disable the switch to pause CBB detection and analysis without affecting the normal NBA or Slack configuration.
 
 The first successful recipient validation uses the Pushover user validation endpoint without sending a test notification. Accepted alert deliveries appear in the job’s sent counts.
 

@@ -144,7 +144,6 @@ jobs:
 
       - name: Send the just-published CBB opening snapshot to the model
         if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 action/scripts/dispatch_cbb_poll.py --state data/opening-market-alerts/v1/state.json

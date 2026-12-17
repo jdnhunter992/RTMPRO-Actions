@@ -2,9 +2,21 @@ name: NCAAB Team Stats
 
 on:
   workflow_dispatch:
+    inputs:
+      opening_run:
+        description: PropLine run whose CBB fixture dates must be included
+        required: false
+        type: string
+      request_id:
+        description: Correlation ID for the requesting analysis
+        required: false
+        type: string
+
+run-name: ${{ inputs.request_id || 'NCAAB Team Stats' }}
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}
@@ -62,13 +74,27 @@ jobs:
           model="$(python app-model/models/cbb-opening/locked_bundle.py "$RUNNER_TEMP/cbb-input-model")"
           python -m pip install --disable-pip-version-check -r "$model/requirements.txt"
 
+      - name: Read requested PropLine opening receipt
+        if: ${{ inputs.opening_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cbb-opening-state
+          path: ${{ runner.temp }}/cbb-opening
+          run-id: ${{ inputs.opening_run }}
+          github-token: ${{ github.token }}
+
       - name: Fetch and export current CBB model inputs
         env:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
+          OPENING_RUN: ${{ inputs.opening_run }}
         run: |
           set -euo pipefail
-          python action/action/scripts/publish_cbb_model_inputs.py \
+          extra=()
+          if [[ -n "$OPENING_RUN" ]]; then
+            extra+=(--opening-state "$RUNNER_TEMP/cbb-opening/state.json")
+          fi
+          python action/action/scripts/publish_cbb_model_inputs.py "${extra[@]}" \
             --model "$RUNNER_TEMP/cbb-input-model/CBB_Locked" \
             --app-model "$GITHUB_WORKSPACE/app-model/models/cbb-opening" \
             --output "$GITHUB_WORKSPACE/data/ncaab-prop-center/v1/latest.json"

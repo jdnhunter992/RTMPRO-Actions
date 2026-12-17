@@ -41,14 +41,14 @@ def verify_prior_source(model, season):
     return {"url": url, "sha256": digest, "available_from": entry["available_from"]}
 
 
-def build(model):
+def build(model, opening_state=None):
     import numpy as np
     import pandas as pd
     import build_board
     import calendar_rest
     import make_sides
     import score_models
-    from refresh_locked import released_history
+    from refresh_locked import released_history, event_dates, results
     from refresh_board import schedule as normalize_schedule
     from lab.v0live.forecast import restore, terminal
     from ratings import COLUMNS
@@ -65,7 +65,7 @@ def build(model):
     prior_source = verify_prior_source(model, 2027)
     if str(today) < prior_source["available_from"]:
         raise ValueError("Accepted preseason vintage is not yet available")
-    games, schedule = build_board.refresh()
+    games, schedule = build_board.refresh(event_dates(opening_state) if opening_state else ())
     games = released_history(games, now)
     schedule = normalize_schedule(schedule)
     schedule = schedule.loc[pd.to_datetime(schedule.tipoff, utc=True, format="mixed") > now]
@@ -140,7 +140,7 @@ def build(model):
         }
         if any(not np.isfinite(v) or abs(projection[k] - v) > 1e-7 for k, v in expected.items()):
             raise ValueError(f"Locked projection mismatch for game {gid}")
-    return {
+    payload = {
         "schemaVersion": 1, "modelVersion": "CBB-locked-3-first-quote-v1",
         "boardVersion": live["version"], "generatedAt": now.isoformat(),
         "status": "ready", "resultsThrough": live["through"],
@@ -150,7 +150,27 @@ def build(model):
             "preseason": prior_source, "extended": expanded["sources"],
         },
         "featureColumns": COLUMNS, "games": records,
+        "historyGames": len(games),
+        "seasonGames": int(games.season.eq(2027).sum()),
+        "released": results(games, model / "cache/mbb_schedule_2027.parquet"),
     }
+    # Verify the complete decision distributions against the source pipeline
+    # before publishing any new model inputs.
+    from build_boards_from_inputs import build as rebuild_boards
+    rebuilt_live, rebuilt_sides, _ = rebuild_boards(payload)
+    for gid in records:
+        for rebuilt, original, keys in (
+            (rebuilt_live, live, ("margin", "total", "alternate_margin", "alternate_total",
+                                 "home_win", "alternate_home_win", "pmf", "alternate_pmf",
+                                 "margin_pmf", "alternate_margin_pmf")),
+            (rebuilt_sides, sides, ("margin", "total", "m_v1", "m_V0", "m_E2",
+                                   "home_win", "alternate_win", "margin_pmf")),
+        ):
+            for key in keys:
+                if not np.allclose(rebuilt["games"][gid][key], original["games"][gid][key],
+                                   rtol=0, atol=1e-7):
+                    raise ValueError(f"Decision board mismatch: {gid} {key}")
+    return payload
 
 
 def main():
@@ -158,11 +178,13 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--app-model", type=Path, required=True)
+    parser.add_argument("--opening-state", type=Path)
     args = parser.parse_args()
     model = args.model.resolve()
     sys.path.insert(0, str(args.app_model.resolve()))
     sys.path.insert(0, str(model))
-    payload = build(model)
+    opening_state = json.loads(args.opening_state.read_text()) if args.opening_state else None
+    payload = build(model, opening_state)
     # Preserve the existing Team Stats contract and embed the model in that
     # same latest.json. No separate browser fetch is required.
     existing = json.loads(args.output.read_text(encoding="utf-8"))
