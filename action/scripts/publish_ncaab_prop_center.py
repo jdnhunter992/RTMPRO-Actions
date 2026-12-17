@@ -1305,6 +1305,16 @@ def main():
         'seasons':{str(item['season']):{'playerCount':len(item['profiles']),'teamCount':item['teamCount']} for item in seasons},
         'opponentsPath':'opponents',
     }
+    # Keep the last verified model snapshot visible if the subsequent model
+    # refresh fails, but mark it stale until a new input snapshot is published.
+    if existing_manifest.exists():
+        try:
+            previous_manifest = json.loads(existing_manifest.read_text(encoding='utf-8'))
+            previous_model = previous_manifest.get('cbbModel')
+            if isinstance(previous_model, dict):
+                latest['cbbModel'] = {**previous_model, 'status': 'stale'}
+        except (OSError, ValueError, AttributeError):
+            pass
     write_json(root/'latest.json',latest)
     prune_old_season_files(root, (previous, current), lookup)
     print(f'Published NCAAB prop-center data: {len(lookup["byId"])} ids, {len(lookup["byName"])} names, {len(TEAM_ABBRS)} opponent files',flush=True)

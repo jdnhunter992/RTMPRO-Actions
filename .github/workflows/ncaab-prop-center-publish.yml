@@ -13,7 +13,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - name: Check out the Actions repository
         uses: actions/checkout@v6
@@ -40,4 +40,40 @@ jobs:
       - name: Publish ncaab-prop-center-data Git snapshot
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python action/scripts/snapshot_git.py publish --branch 'ncaab-prop-center-data' --path 'ncaab-prop-center'
+        run: python action/scripts/snapshot_git.py publish --branch 'ncaab-prop-center-data' --path 'ncaab-prop-center' --advance-local-head
+
+      # The ordinary team/player snapshot is published first. A model-source
+      # failure must not prevent the rest of Team Stats from updating.
+      - name: Check out the private locked CBB runtime
+        uses: actions/checkout@v6
+        with:
+          repository: jdnhunter992/RTM-PRO
+          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          ref: main
+          path: app-model
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /models/cbb-opening/
+          persist-credentials: false
+
+      - name: Install locked CBB dependencies
+        run: |
+          set -euo pipefail
+          model="$(python app-model/models/cbb-opening/locked_bundle.py "$RUNNER_TEMP/cbb-input-model")"
+          python -m pip install --disable-pip-version-check -r "$model/requirements.txt"
+
+      - name: Fetch and export current CBB model inputs
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          python action/action/scripts/publish_cbb_model_inputs.py \
+            --model "$RUNNER_TEMP/cbb-input-model/CBB_Locked" \
+            --app-model "$GITHUB_WORKSPACE/app-model/models/cbb-opening" \
+            --output "$GITHUB_WORKSPACE/data/ncaab-prop-center/v1/latest.json"
+
+      - name: Publish CBB model inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python action/scripts/snapshot_git.py publish --branch 'ncaab-prop-center-data' --path 'ncaab-prop-center/v1/latest.json'
