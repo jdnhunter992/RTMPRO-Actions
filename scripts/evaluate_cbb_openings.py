@@ -4,10 +4,12 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+from urllib.error import HTTPError
 from pathlib import Path
 
 sys.path.insert(0, os.environ["CBB_MODEL_DIR"])
 from cbb import Model
+from alert_ledger import Ledger
 from cbb_opening_evaluation import evaluate_opening
 from cbb_alert_format import format_alert
 
@@ -19,7 +21,7 @@ ids = set(filter(None, os.environ["ALERT_IDS"].split(",")))
 token, user = os.environ["PUSHOVER_APP_TOKEN"], os.environ["PUSHOVER_USER_KEY"]
 if not token or not user or not ids:
     raise ValueError("Missing notification configuration or alert IDs")
-seen_games = set()
+ledger = Ledger()
 counts = {"sent": 0, "pass": 0, "unmatched": 0, "invalid_or_stale": 0, "duplicate": 0}
 for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") or "", x)):
     row = state.get(aid)
@@ -41,7 +43,8 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
     if result["side"] == "PASS":
         counts["pass"] += 1
         continue
-    if game["game_id"] in seen_games:
+    claim = ledger.claim(game, result)
+    if claim is None:
         counts["duplicate"] += 1
         continue
     message = format_alert(game, result, q["book"], (game["away"], game["home"]))
@@ -50,11 +53,18 @@ for aid in sorted(ids, key=lambda x: (state.get(x, {}).get("first_observed_at") 
     request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=data, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            if json.load(response).get("status") != 1:
-                raise RuntimeError("Pushover rejected message")
-    except Exception:
+            accepted = json.load(response).get("status") == 1
+    except HTTPError as exc:
+        # A definite rejection can be retried. An ambiguous timeout keeps
+        # the claim to avoid sending twice after an accepted request.
+        if 400 <= exc.code < 500 and exc.code != 408:
+            ledger.release(claim)
         raise RuntimeError("Pushover delivery failed") from None
-    seen_games.add(game["game_id"])
+    except Exception:
+        raise RuntimeError("Pushover delivery outcome unknown; claim retained") from None
+    if not accepted:
+        ledger.release(claim)
+        raise RuntimeError("Pushover rejected notification")
     counts["sent"] += 1
 print(json.dumps(counts))
 if counts["unmatched"] or counts["invalid_or_stale"]:
