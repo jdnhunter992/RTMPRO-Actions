@@ -82,6 +82,7 @@ jobs:
           CBB_STATE_KEY: ${{ secrets.CBB_STATE_KEY }}
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          OPENING_MARKET_SLACK_WEBHOOK: ${{ secrets.OPENING_MARKET_SLACK_WEBHOOK }}
         run: |
           set -euo pipefail
           export CBB_MODEL_DIR="$RUNNER_TEMP/model/CBB_Locked"
