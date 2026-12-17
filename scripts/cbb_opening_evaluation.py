@@ -129,11 +129,59 @@ def total_quote(row, game, observed):
     }
 
 
-def evaluate(model, state, data, aliases, resolved):
+
+def _opening_details(model, state, data, matches, new):
+    rows = []
+    index = {}
+    events = {event["id"]: event for event in data["poll"]["events"]}
+    for aid in data["new_ids"]:
+        row = state["markets"].get(aid)
+        if not row:
+            continue
+        eid = row.get("event_id")
+        book = canonical(row.get("bookmaker", "unknown"))
+        kind = row.get("market", "unknown")
+        game_id = matches.get(eid)
+        event = events.get(eid, {})
+        quote = row.get("quote") or {}
+        if kind == "total":
+            over, under = quote.get("over", {}), quote.get("under", {})
+            quoted = f"Over {over.get('line', '?')} ({over.get('price', '?')}) / Under {under.get('line', '?')} ({under.get('price', '?')})"
+        elif kind == "spread":
+            away, home = quote.get("away", {}), quote.get("home", {})
+            quoted = f"{row.get('away_team', 'Away')} {away.get('line', '?')} ({away.get('price', '?')}) / {row.get('home_team', 'Home')} {home.get('line', '?')} ({home.get('price', '?')})"
+        else:
+            away, home = quote.get("away", {}), quote.get("home", {})
+            quoted = f"{row.get('away_team', 'Away')} ML {away.get('price', '?')} / {row.get('home_team', 'Home')} ML {home.get('price', '?')}"
+        projection = None
+        if game_id:
+            g = model.project(game_id)
+            projection = {k: g[k] for k in ("away", "home", "away_score", "home_score", "total", "home_spread", "away_spread")}
+        entry = {
+            "game_id": game_id, "event_id": eid,
+            "away": row.get("away_team", event.get("away_team", "Away")),
+            "home": row.get("home_team", event.get("home_team", "Home")),
+            "book": book, "book_title": row.get("bookmaker_title", book),
+            "market": kind, "quote": quoted, "projection": projection,
+            "decision": "PASS",
+            "reason": "No qualifying alert was selected."
+        }
+        key = (eid, book, kind)
+        if not game_id:
+            entry["reason"] = "No unique supported matchup was found; projection unavailable."
+        elif key not in new:
+            entry["reason"] = "Not eligible for evaluation: unmatched, ambiguous, incomplete, or not a usable full-game main opening."
+        rows.append(entry)
+        index[key] = entry if key not in index else None
+    return rows, index
+
+
+def evaluate(model, state, data, aliases, resolved, *, audit=None):
     poll = data["poll"]
     seen = stamp(poll["observed_at"])
     matches = fixture_index(model.totals.board["games"], aliases, poll["events"])
     new = new_markets(data, state, matches, resolved)
+    audit_rows, audit_index = _opening_details(model, state, data, matches, new)
     counts = Counter(
         openings=len(data["new_ids"]), unmatched=len(data["new_ids"]) - len(new)
     )
@@ -141,21 +189,43 @@ def evaluate(model, state, data, aliases, resolved):
     for (eid, book, kind), row in sorted(new.items()):
         if kind != "total":
             continue
+        entry = audit_index.get((eid, book, kind))
         try:
             game = model.project(matches[eid])
             q = total_quote(row, game, poll["observed_at"])
+            diagnostic = model.totals.evaluate(q, rule="combined", live=True)
             result = model.total(q)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError) as exc:
             counts["invalid_total"] += 1
+            if entry is not None:
+                entry["reason"] = f"Invalid or unavailable quote ({type(exc).__name__}); no total decision was made."
             continue
         alerts.extend(result["alerts"])
         counts["total_" + result["reason"]] += 1
+        if entry is not None:
+            if result["alerts"]:
+                entry["decision"] = "TAKE"
+                entry["reason"] = f"{result['alerts'][0]['side']} passes: gap {diagnostic['gap']:+.1f} points; models agree; primary EV {diagnostic['mixed_ev']:.2%} and robust EV {diagnostic['lower_model_ev']:.2%} meet the combined rule."
+            elif result["reason"] == "game_already_flagged":
+                entry["reason"] = "Another total for this game was already selected; one total alert per game."
+            else:
+                failures = []
+                if abs(diagnostic["gap"]) < 4:
+                    failures.append(f"gap {abs(diagnostic['gap']):.1f} < 4 points")
+                if diagnostic.get("signals", {}).get("gap4") != diagnostic.get("signals", {}).get("robust2"):
+                    failures.append("model directions do not agree")
+                if diagnostic["mixed_ev"] < 0.02:
+                    failures.append(f"primary EV {diagnostic['mixed_ev']:.2%} < 2%")
+                if diagnostic["lower_model_ev"] < 0.02:
+                    failures.append(f"robust EV {diagnostic['lower_model_ev']:.2%} < 2%")
+                entry["reason"] = "Combined totals rule failed: " + ("; ".join(failures) or "no side cleared all gates") + "."
 
     snapshot, eligible = side_openings(poll, new)
     result = model.sides(snapshot, openings=eligible)
     if result["version"] != POLICY:
         raise ValueError("Wrong CBB decision policy")
     alerts.extend(result["alerts"])
+    side_alerts = result["alerts"]
     counts.update(result["reasons"])
     counts["matched_games"] = result.get("matched", 0)
     counts["registered_books"] = result["registered_books"]
@@ -213,4 +283,31 @@ def evaluate(model, state, data, aliases, resolved):
                 "provider_tip": starts[0].isoformat(),
             }
         )
+    if audit is not None:
+        selected_spreads = [item["alert"] for item in out if item["alert"]["market"] == "spread"]
+        for entry in audit_rows:
+            if entry["market"] == "total":
+                continue
+            related = [a for a in selected_spreads if a["game_id"] == entry["game_id"]]
+            if entry["market"] == "spread":
+                matching = []
+                for alert in related:
+                    if alert["book"] != entry["book"]:
+                        continue
+                    side_key = "home" if alert["team"] == entry["home"] else "away"
+                    offered = (entry["_quote"] if "_quote" in entry else {}).get(side_key, {})
+                    if offered.get("price") == alert["price"] and offered.get("line") == alert["line"]:
+                        matching.append(alert)
+                if matching:
+                    entry["decision"] = "TAKE"
+                    rule = matching[0]["rule"]
+                    entry["reason"] = ("F_AND passed: >=1.5-point edge, F_H1/F_SC agreement, and pricing checks." if rule == "F_AND" else "Selected positive-point spread for a qualifying paired underdog signal; no second odds check.")
+                elif related:
+                    entry["reason"] = f"PASS: one spread per game; selected {related[0]['team']} at {related[0]['book']}."
+                else:
+                    entry["reason"] = "PASS: no F_AND signal met the 1.5-point edge, F_H1/F_SC agreement and pricing checks, and no routed underdog spread was selected."
+            elif entry["market"] == "moneyline":
+                entry["reason"] = "PASS as a direct moneyline: this market is signal-only; qualifying underdog signals route to positive-point spreads."
+            entry.pop("_row", None)
+        audit.extend(audit_rows)
     return out, counts
