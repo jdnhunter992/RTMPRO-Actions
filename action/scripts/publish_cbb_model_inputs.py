@@ -12,16 +12,13 @@ import sys
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
-import time
 
 EAST = ZoneInfo("America/New_York")
 
 
 def verify_prior_source(model, season):
-    """Check the live Torvik archive against the model's accepted vintage."""
+    """Verify the bundled copy of the accepted Torvik preseason vintage."""
     import csv
 
     with (model / "data/prior_sources.csv").open(newline="") as f:
@@ -32,22 +29,11 @@ def verify_prior_source(model, season):
     url = f"https://barttorvik.com/{season}_preseason.json"
     if entry["url"] != url:
         raise ValueError("Unexpected Torvik source URL")
-    request = Request(url, headers={"User-Agent": "RTMPro-CBB-Publisher/1.0"})
-    # Torvik intermittently rejects GitHub-hosted runner IPs. Retry only fetch
-    # failures; the pinned digest below still rejects changed or untrusted data.
-    for attempt in range(4):
-        try:
-            with urlopen(request, timeout=45) as response:
-                data = response.read()
-            break
-        except HTTPError as exc:
-            if exc.code not in {403, 408, 429, 500, 502, 503, 504} or attempt == 3:
-                raise
-            time.sleep(2 ** (attempt + 1))
-        except URLError:
-            if attempt == 3:
-                raise
-            time.sleep(2 ** (attempt + 1))
+    # This static source vintage was downloaded and pinned separately because
+    # Torvik blocks GitHub runner requests. Its original URL and exact digest
+    # remain checked against the model's private accepted-source manifest.
+    snapshot = Path(__file__).resolve().parents[2] / "data" / "cbb" / f"{season}_preseason.json"
+    data = snapshot.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != entry["sha256"]:
         raise ValueError("Torvik preseason archive changed; review the vintage and team mapping before publishing")
