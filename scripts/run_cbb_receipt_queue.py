@@ -14,8 +14,7 @@ from cbb_state import StateStore, key_material
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
 # Already published during the 2382 incident: evaluate for records, never notify.
-INCIDENT_PAPER_FIRST = 2383
-INCIDENT_PAPER_LAST = 2392
+INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403))
 
 
 def run(args, *, check=True, timeout=120, env=None):
@@ -203,7 +202,7 @@ def process_receipt(item, root, board, snapshot):
 
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"],
                CBB_PRE_CAPTURE_GAPS=json.dumps(item.get("gap_before", [])),
-               CBB_INCIDENT_PAPER="1" if INCIDENT_PAPER_FIRST <= sequence <= INCIDENT_PAPER_LAST else "0")
+               CBB_INCIDENT_PAPER="1" if any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS) else "0")
     subprocess.run(
         [
             sys.executable, "scripts/evaluate_cbb_openings.py",
@@ -241,14 +240,19 @@ def main():
         snapshot = root / "team-stats.json"
         current_identities = root / "current-matches.json"
         board = root / "board"
-        run([
+        prepared = run([
             sys.executable, "scripts/prepare_cbb_snapshot.py",
             "--repo", repo,
             "--publisher-run", current["publisher_run"],
             "--state", str(current_state),
             "--snapshot", str(snapshot),
             "--identities", str(current_identities),
-        ], timeout=7200)
+        ], timeout=7200, check=False)
+        for line in prepared.stdout.splitlines():
+            if line.startswith("::warning::CBB fixture coverage: "):
+                print(line, flush=True)
+        if prepared.returncode:
+            raise RuntimeError("CBB Team Stats handoff failed; no model evaluation performed")
         run([
             sys.executable, "app-model/models/cbb-opening/build_boards_from_inputs.py",
             str(snapshot), str(board),

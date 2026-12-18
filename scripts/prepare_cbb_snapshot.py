@@ -78,8 +78,11 @@ def prepare(repo, publisher_run, state_path, output, identities_path):
     if not compatible(manifest, datetime.now(UTC)):
         raise ValueError("Team Stats did not publish a current CBB input snapshot")
     identities = resolve(output, state_path, identities_path)
-    if not covered(state, identities):
-        raise ValueError("Some opening markets lack an exact Team Stats fixture match; review aliases and schedule")
+    missing = sum(aid not in identities["matches"] for aid in state["cbb_receipt"]["data"]["new_ids"])
+    if missing:
+        # Strict matching still controls eligibility in the resolver and evaluator.
+        # An unverified matchup is not a model pass and must not block other games.
+        print(f"::warning::CBB fixture coverage: {missing} opening row(s) have no exact match; those rows will not be evaluated.")
 
 
 if __name__ == "__main__":
