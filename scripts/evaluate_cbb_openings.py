@@ -179,6 +179,8 @@ def process(
     send=pushover,
     validate=None,
     send_summary=send_cbb_summary,
+    pre_capture_gaps=(),
+    paper_recovery=False,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
     from side_feed import ALIASES
@@ -210,7 +212,15 @@ def process(
     else:
         if previous and previous["sequence"] >= poll["sequence"]:
             raise ValueError("Superseded receipt")
-        if previous and previous["sequence"] + 1 != poll["sequence"]:
+        expected_gaps = (
+            list(range(previous["sequence"] + 1, poll["sequence"])) if previous else []
+        )
+        if [gap["sequence"] for gap in pre_capture_gaps] != expected_gaps or any(
+            gap.get("reason") != "snapshot_restore_failed_before_capture"
+            or type(gap.get("run_id")) is not int
+            or type(gap.get("job_id")) is not int
+            for gap in pre_capture_gaps
+        ):
             counts["poll_gap"] += 1
             raise ValueError(
                 "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
@@ -237,7 +247,7 @@ def process(
         )
         counts.update(stats)
         validated = bool(previous and previous.get("pushover_validated"))
-        if validate is not None and not validated:
+        if validate is not None and not validated and not paper_recovery:
             try:
                 validated = validate()
             except Exception:
@@ -248,6 +258,20 @@ def process(
                 print(
                     "::warning::Could not validate the Pushover recipient. Check the configured delivery destination."
                 )
+        for gap in pre_capture_gaps:
+            (root / f"publisher-gap-{gap['sequence']}.json").write_text(
+                json.dumps(gap, separators=(",", ":")), encoding="utf-8"
+            )
+        if paper_recovery:
+            # Retain analysis under the existing encrypted state, without creating
+            # a retryable delivery or recording a send on the dedup ledger.
+            (root / f"paper-recovery-{poll['sequence']}.json").write_text(
+                json.dumps({"receipt_id": receipt_id, "model_source": source, "analysis": analysis,
+                            "candidates": queue}, separators=(",", ":"), allow_nan=False),
+                encoding="utf-8",
+            )
+            counts["paper_candidates"] = len(queue)
+            queue = []
         last.write_text(
             json.dumps(
                 {
@@ -265,6 +289,11 @@ def process(
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
+    if paper_recovery:
+        counts["paper_recovery"] = 1
+        print(json.dumps({"policy": POLICY, "sequence": poll["sequence"],
+                          "counts": dict(counts)}, sort_keys=True))
+        return counts
     delivery = deliver(queue, ledger, send)
     counts.update(delivery)
     try:
@@ -314,6 +343,8 @@ def main():
             store,
             Ledger(),
             validate=validate_pushover,
+            pre_capture_gaps=json.loads(os.environ.get("CBB_PRE_CAPTURE_GAPS", "[]")),
+            paper_recovery=os.environ.get("CBB_INCIDENT_PAPER") == "1",
         )
 
 

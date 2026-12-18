@@ -13,6 +13,9 @@ from cbb_state import StateStore, key_material
 
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
+# Already published during the 2382 incident: evaluate for records, never notify.
+INCIDENT_PAPER_FIRST = 2383
+INCIDENT_PAPER_LAST = 2392
 
 
 def run(args, *, check=True, timeout=120, env=None):
@@ -63,62 +66,89 @@ def download_state(repo, run_id, target):
     return files[0]
 
 
+def gh_json(repo, endpoint):
+    return json.loads(run(
+        ["gh", "api", f"repos/{repo}/actions/{endpoint}"], timeout=45,
+    ).stdout)
+
+
+def pre_capture_gap(repo, publisher):
+    # A missing/expired artifact or even a failed run is not enough.
+    if (publisher.get("status"), publisher.get("conclusion"), publisher.get("run_attempt")) != (
+        "completed", "failure", 1
+    ):
+        return None
+    run_id = publisher["id"]
+    payload = gh_json(repo, f"runs/{run_id}/jobs?filter=all&per_page=100")
+    jobs = payload["jobs"]
+    if payload["total_count"] != 1 or len(jobs) != 1:
+        return None
+    job = jobs[0]
+    if job.get("name") != "publish" or job.get("conclusion") != "failure":
+        return None
+    names = {
+        step["name"]: step["conclusion"]
+        for step in job.get("steps", [])
+    }
+    if names.get("Restore propline-game-odds-data Git snapshot") != "failure":
+        return None
+    if any(names.get(name) != "skipped" for name in (
+        "Build and validate a complete replacement",
+        "Detect newly observed upcoming main markets",
+        "Publish validated odds to dedicated Git branch",
+        "Preserve the exact opening state for delayed analysis",
+    )):
+        return None
+    art = gh_json(repo, f"runs/{run_id}/artifacts?per_page=100")
+    if art["total_count"] != 0 or art["artifacts"]:
+        return None
+    return {"sequence": publisher["run_number"], "run_id": run_id,
+            "job_id": job["id"], "reason": "snapshot_restore_failed_before_capture"}
+
+
 def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, artifact_root):
     needed = set(range(first_sequence, last_sequence))
     found = {}
-    pages = 1
+    gaps = {}
     current_run_id = int(publisher_run)
     artifact_root.mkdir(parents=True, exist_ok=True)
-    while needed and pages <= 25:
-        response = run(
-            [
-                "gh", "api",
-                f"repos/{repo}/actions/workflows/{PUBLISHER_WORKFLOW}/runs"
-                f"?per_page=100&page={pages}",
-            ],
-            timeout=45,
-        )
-        payload = json.loads(response.stdout)
-        runs = payload.get("workflow_runs", [])
-        if not runs:
+    for page in range(1, 26):
+        if not needed:
             break
+        payload = gh_json(repo, f"workflows/{PUBLISHER_WORKFLOW}/runs?per_page=100&page={page}&branch=main")
+        runs = payload["workflow_runs"]
         for publisher in runs:
-            run_id = publisher.get("id")
-            if not isinstance(run_id, int) or run_id >= current_run_id:
+            run_id, sequence = publisher.get("id"), publisher.get("run_number")
+            if not isinstance(run_id, int) or run_id >= current_run_id or sequence not in needed:
+                continue
+            gap = pre_capture_gap(repo, publisher)
+            if gap is not None:
+                gaps[sequence] = gap
+                needed.remove(sequence)
+                print(f"::warning::Publisher run {run_id} (sequence {sequence}) failed before odds capture.")
                 continue
             target = artifact_root / f"publisher-{run_id}"
             target.mkdir(parents=True, exist_ok=True)
             state_path = download_state(repo, run_id, target)
             if state_path is None:
                 continue
-            try:
-                state, receipt_id, sequence = receipt_info(state_path)
-            except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError):
-                continue
-            if sequence not in needed:
-                continue
-            existing = found.get(sequence)
-            if existing and existing["receipt_id"] != receipt_id:
-                raise RuntimeError(
-                    f"Multiple publisher receipts found for missing sequence {sequence}"
-                )
+            _, receipt_id, verified_sequence = receipt_info(state_path)
+            if verified_sequence != sequence:
+                raise RuntimeError(f"CBB publisher artifact sequence mismatch for run {run_id}")
             found[sequence] = {
                 "publisher_run": str(run_id),
                 "receipt_id": receipt_id,
                 "state_path": str(state_path),
             }
-            needed.discard(sequence)
-            if not needed:
-                break
+            needed.remove(sequence)
         if len(runs) < 100:
             break
-        pages += 1
     if needed:
         missing = ", ".join(map(str, sorted(needed)))
         raise RuntimeError(
             f"Could not recover CBB publisher receipts for sequence(s): {missing}"
         )
-    return found
+    return found, gaps
 
 
 def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifact_root):
@@ -135,7 +165,7 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
         raise RuntimeError(
             f"CBB backlog is {count} receipts, above the safe per-run limit of {MAX_BACKFILL}"
         )
-    missing = find_missing_receipts(
+    missing, gaps = find_missing_receipts(
         repo, publisher_run, prior + 1, current_sequence, artifact_root
     )
     missing[current_sequence] = {
@@ -143,13 +173,20 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
         "receipt_id": receipt_id,
         "state_path": str(Path(current_state).resolve()),
     }
-    queue = [missing[sequence] for sequence in sorted(missing)]
-    if [receipt_info(item["state_path"], item["receipt_id"])[2] for item in queue] != list(
-        range(prior + 1, current_sequence + 1)
-    ):
-        raise RuntimeError("Recovered CBB receipts are not a contiguous sequence")
+    queue = []
+    gap_before = []
+    for sequence in range(prior + 1, current_sequence + 1):
+        if sequence in gaps:
+            gap_before.append(gaps[sequence])
+            continue
+        item = missing[sequence]
+        if receipt_info(item["state_path"], item["receipt_id"])[2] != sequence:
+            raise RuntimeError("Recovered CBB receipt sequence mismatch")
+        item["gap_before"] = gap_before
+        queue.append(item)
+        gap_before = []
     print(
-        f"::notice::Recovering {count} missed CBB receipt(s) before poll {current_sequence}."
+        f"::notice::Recovering {count - len(gaps)} receipt(s) with {len(gaps)} verified gap(s) before poll {current_sequence}."
     )
     return queue
 
@@ -164,7 +201,9 @@ def process_receipt(item, root, board, snapshot):
         str(snapshot), str(state_path), str(identities),
     ], timeout=300, env=env)
 
-    env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"])
+    env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"],
+               CBB_PRE_CAPTURE_GAPS=json.dumps(item.get("gap_before", [])),
+               CBB_INCIDENT_PAPER="1" if INCIDENT_PAPER_FIRST <= sequence <= INCIDENT_PAPER_LAST else "0")
     subprocess.run(
         [
             sys.executable, "scripts/evaluate_cbb_openings.py",
