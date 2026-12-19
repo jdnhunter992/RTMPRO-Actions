@@ -10,6 +10,8 @@ The saved observations become the line-movement history used by the existing ove
 import json, os, re, time, urllib.error, urllib.request, unicodedata
 from collections import defaultdict
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
+from math import ceil
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
@@ -43,36 +45,71 @@ def slug(v):
     return re.sub(r'[^a-z0-9]+', '-', norm(v)).strip('-') or 'unknown'
 
 
-def request_json(url, key, timeout=60, retries=2, clocks=None):
+def quota_number(headers, name):
+    value = (headers.get(name) or "").strip()
+    return int(value) if re.fullmatch(r"[0-9]{1,12}", value) else None
+
+
+def retry_wait(headers, now):
+    raw = (headers.get("Retry-After") or "").strip()
+    wait = 2 if not raw else quota_number(headers, "Retry-After")
+    if wait is None:
+        try:
+            wait = ceil(parsedate_to_datetime(raw).timestamp() - now)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if quota_number(headers, "X-Daily-Remaining") == 0:
+        reset = quota_number(headers, "X-Daily-Reset")
+        if not reset or reset <= now:
+            return None
+        wait = max(wait, ceil(reset - now))
+    return max(1, wait)
+
+
+def request_json(url, key, timeout=60, retries=2, clocks=None, *, sport, deadline):
     for attempt in range(retries + 1):
+        started = time.monotonic()
+        left = deadline - started
+        if left < 1:
+            raise RuntimeError(f"PropLine {sport}: capture budget exhausted before request")
+        print(f"PropLine {sport}: request {attempt + 1}/{retries + 1}", flush=True)
         try:
             req = urllib.request.Request(url, headers={'X-API-Key': key, 'Accept': 'application/json'})
-            with urllib.request.urlopen(req, timeout=timeout) as res:
+            with urllib.request.urlopen(req, timeout=min(timeout, left)) as res:
                 captured = iso_now()
                 data = json.load(res)
                 if clocks is not None:
                     clocks.update(captured_at=captured, observed_at=iso_now())
+                remaining = quota_number(res.headers, "X-Daily-Remaining")
+                print(f"PropLine {sport}: HTTP {res.status} elapsed={time.monotonic()-started:.1f}s daily_remaining={remaining}", flush=True)
                 return data
         except urllib.error.HTTPError as exc:
+            remaining = quota_number(exc.headers, "X-Daily-Remaining")
+            print(f"PropLine {sport}: HTTP {exc.code} elapsed={time.monotonic()-started:.1f}s daily_remaining={remaining}", flush=True)
             if exc.code in (400, 404, 409, 422):
                 return None
-            if exc.code == 429 and attempt < retries:
-                retry_after = int(exc.headers.get('Retry-After') or '2')
-                time.sleep(max(1, retry_after))
-                continue
+            if exc.code == 429:
+                wait = retry_wait(exc.headers, time.time())
+                if wait is None or wait + 1 >= deadline - time.monotonic() or attempt >= retries:
+                    raise RuntimeError(f"PropLine {sport}: HTTP 429; deferring (retry_after={wait}s)") from None
+            else:
+                if attempt >= retries:
+                    raise
+                wait = 2
+        except (urllib.error.URLError, TimeoutError) as exc:
+            print(f"PropLine {sport}: {type(exc).__name__} elapsed={time.monotonic()-started:.1f}s", flush=True)
             if attempt >= retries:
                 raise
-            time.sleep(2)
-        except (urllib.error.URLError, TimeoutError):
-            if attempt >= retries:
-                raise
-            time.sleep(2)
-    return None
+            wait = 2
+        if wait + 1 >= deadline - time.monotonic():
+            raise RuntimeError(f"PropLine {sport}: capture budget exhausted before retry")
+        print(f"PropLine {sport}: retry_wait={wait}s", flush=True)
+        time.sleep(wait)
 
 
-def fetch_current(provider, key, clocks=None):
+def fetch_current(provider, key, clocks=None, *, deadline):
     url = f'{API}/sports/{provider}/odds?' + urlencode({'markets': MARKETS})
-    body = request_json(url, key, timeout=65, clocks=clocks)
+    body = request_json(url, key, timeout=65, clocks=clocks, sport=provider, deadline=deadline)
     if clocks is not None:
         from cbb_poll import incomplete
         clocks['complete'] = isinstance(body, list) or (
@@ -629,10 +666,11 @@ def main():
     stamp = iso_now()
     summary = {}
     card_games = []
+    deadline = time.monotonic() + 480  # Preserve time for validation, archival and publication.
     for sport, provider in SPORTS.items():
         capture = sport == 'ncaab' and os.environ.get('OPENING_CBB_MODEL_ENABLED') == 'true'
         clocks = {} if capture else None
-        events = fetch_current(provider, key, clocks)
+        events = fetch_current(provider, key, clocks, deadline=deadline)
         if capture:
             # Preserve quiet books, suspensions and actual provider update times
             # before the dashboard discards them. No extra PropLine request.
