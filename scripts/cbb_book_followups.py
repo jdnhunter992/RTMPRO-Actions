@@ -1,5 +1,5 @@
 """Follow qualifying CBB alerts to exact-line openings at selected books."""
-import base64
+from collections import Counter
 import hashlib
 import json
 import uuid
@@ -11,49 +11,56 @@ from cbb_poll import canonical, stamp
 BOOKS = {"fliff", "novig", "kalshi", "courtside", "polymarket", "polymarket_us"}
 
 
-def register(root, queue, matches, aliases, events):
-    path = root / "followups.json"
-    watches = json.loads(path.read_text()) if path.exists() else {}
+def prepare_followup_candidates(queue, matches, aliases, events):
+    """Save context with each pending alert, without authorizing a follow-up."""
     home_ids = {e["id"]: aliases.get(e["home_team"]) for e in events}
     inverse = {}
     for eid, gid in matches.items():
         inverse.setdefault(gid, []).append(eid)
     for item in queue:
-        a, g = item["alert"], item["game"]
-        ids = inverse.get(a["game_id"], [])
-        if len(ids) != 1:
+        ids = inverse.get(item["alert"]["game_id"], [])
+        if len(ids) == 1:
+            item["followup_context"] = {
+                "event_id": ids[0], "provider_home_id": home_ids.get(ids[0]),
+            }
+
+
+def register_accepted(root, accepted):
+    path = root / "followups.json"
+    watches = json.loads(path.read_text()) if path.exists() else {}
+    # Old watches tracked queued candidates, not confirmed API acceptance.
+    watches = {key: watch for key, watch in watches.items() if watch.get("accepted_at")}
+    for item, accepted_at in accepted:
+        context = item.get("followup_context")
+        if context is None:
             continue
+        a, g = item["alert"], item["game"]
         key = game_key(a["game_id"], a["market"])
-        watches.setdefault(key, {"alert": a, "game": g, "event_id": ids[0], "provider_home_id": home_ids.get(ids[0])})
+        watches[key] = {"alert": a, "game": g, "accepted_at": accepted_at, **context}
     path.write_text(json.dumps(watches, separators=(",", ":")))
 
 
 def followups(root, state, ledger, send):
     path = root / "followups.json"
+    counts = Counter(followup_attempted=0, followup_accepted=0,
+                     followup_rejected=0, followup_unknown=0)
     if not path.exists():
-        return
+        return counts
     watches = json.loads(path.read_text())
-    status, file = ledger.request("GET", f"contents/{__import__('alert_ledger').PATH}?ref={__import__('alert_ledger').BRANCH}")
-    if status == 404:
-        return
-    if status != 200:
-        raise RuntimeError("Cannot read alert delivery ledger")
-    claims = json.loads(base64.b64decode(file["content"]))["claims"]
     now = datetime.now(UTC)
     for key, watch in list(watches.items()):
         a, g = watch["alert"], watch["game"]
-        if stamp(g["tipoff"]) <= now:
+        if stamp(g["tipoff"]) <= now or not watch.get("accepted_at"):
             del watches[key]
             continue
-        # The original notification must have a delivery claim.
-        if key not in claims:
-            continue
+        accepted_at = stamp(watch["accepted_at"])
         for row in state["markets"].values():
             book = canonical(row.get("bookmaker", ""))
             if (book not in BOOKS or row.get("sport") != "ncaab"
                 or row.get("event_id") != watch["event_id"]
-                or row.get("market") != a["market"] or not row.get("first_observed_at")
-                or stamp(row["first_observed_at"]) < stamp(a["at"])):
+                or row.get("market") != a["market"] or row.get("period") != "full_game"
+                or row.get("status") == "baseline" or not row.get("first_observed_at")
+                or not accepted_at < stamp(row["first_observed_at"]) < stamp(g["tipoff"])):
                 continue
             side = a["side"].lower()
             if a["market"] == "spread":
@@ -72,9 +79,10 @@ def followups(root, state, ledger, send):
             quote = (row.get("quote") or {}).get(side, {})
             if quote.get("line") != a["line"] or quote.get("price") is None:
                 continue
-            if book == a["book"]:
-                continue
             normalized = "polymarket" if book == "polymarket_us" else book
+            primary_book = canonical(a["book"])
+            if normalized == ("polymarket" if primary_book == "polymarket_us" else primary_book):
+                continue
             raw = json.dumps(["cbb-followup", key, normalized], separators=(",", ":"))
             followkey = hashlib.sha256(raw.encode()).hexdigest()
             owner = str(uuid.uuid4())
@@ -84,11 +92,17 @@ def followups(root, state, ledger, send):
             title = f"{g['away']} vs {g['home']}"
             label = (f"{a['side']} {a['line']}" if a["market"] == "total"
                      else f"{a.get('team', a['side'])} {a['line']:+g}")
+            counts["followup_attempted"] += 1
             try:
                 ok = send(title, f"{label} ({quote['price']:+}) {row.get('bookmaker_title') or book}\nPreviously alerted market is now open.")
             except Exception:
                 # Ambiguous delivery retains the claim to prevent duplicates.
+                counts["followup_unknown"] += 1
                 continue
-            if not ok:
+            if ok:
+                counts["followup_accepted"] += 1
+            else:
+                counts["followup_rejected"] += 1
                 ledger.release((followkey, owner))
     path.write_text(json.dumps(watches, separators=(",", ":")))
+    return counts

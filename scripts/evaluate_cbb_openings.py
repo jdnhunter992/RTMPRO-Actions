@@ -7,6 +7,7 @@ import tempfile
 import time
 import traceback
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -54,7 +55,7 @@ def pushover(title, message):
         return json.load(response).get("status") == 1
 
 
-def deliver(queue, ledger, send=pushover):
+def deliver(queue, ledger, send=pushover, *, accepted=None):
     counts = Counter(sent=0)
     for item in queue:
         alert, game = item["alert"], item["game"]
@@ -81,6 +82,8 @@ def deliver(queue, ledger, send=pushover):
             continue
         counts["sent"] += 1
         counts[alert["category"] + "_sent"] += 1
+        if accepted is not None:
+            accepted.append((item, datetime.now(UTC).isoformat()))
     return counts
 
 
@@ -183,7 +186,7 @@ def process(
     paper_recovery=False,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
-    from cbb_book_followups import register, followups
+    from cbb_book_followups import followups, prepare_followup_candidates, register_accepted
     from cbb_opening_evaluation import fixture_index
     from side_feed import ALIASES
 
@@ -278,6 +281,7 @@ def process(
             )
             counts["paper_candidates"] = len(queue)
             queue = []
+        prepare_followup_candidates(queue, fixture_index(live_board["games"], aliases, poll["events"]), aliases, poll["events"])
         last.write_text(
             json.dumps(
                 {
@@ -292,7 +296,6 @@ def process(
                 allow_nan=False,
             )
         )
-        register(root, queue, fixture_index(live_board["games"], aliases, poll["events"]), aliases, poll["events"])
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
@@ -301,9 +304,14 @@ def process(
         print(json.dumps({"policy": POLICY, "sequence": poll["sequence"],
                           "counts": dict(counts)}, sort_keys=True))
         return counts
-    delivery = deliver(queue, ledger, send)
+    accepted = []
+    delivery = deliver(queue, ledger, send, accepted=accepted)
     counts.update(delivery)
-    followups(root, state, ledger, send)
+    if accepted:
+        register_accepted(root, accepted)
+        # Persist accepted watches before attempting any follow-up.
+        store.save()
+    counts.update(followups(root, state, ledger, send))
     store.save()
     try:
         counts["slack_summary_parts"] = send_summary(
