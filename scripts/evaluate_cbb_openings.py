@@ -288,7 +288,7 @@ def process(
                 allow_nan=False,
             )
         )
-        register(root, queue, fixture_index(live_board["games"], aliases, poll["events"]))
+        register(root, queue, fixture_index(live_board["games"], aliases, poll["events"]), aliases, poll["events"])
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
