@@ -218,7 +218,11 @@ def process(
             list(range(previous["sequence"] + 1, poll["sequence"])) if previous else []
         )
         if [gap["sequence"] for gap in pre_capture_gaps] != expected_gaps or any(
-            gap.get("reason") != "snapshot_restore_failed_before_capture"
+            not (
+                gap.get("reason") == "snapshot_restore_failed_before_capture"
+                or (gap.get("reason"), gap["sequence"], gap.get("run_id"), gap.get("job_id"))
+                   == ("capture_unpublished_2408", 2408, 50417280630, 155558429034)
+            )
             or type(gap.get("run_id")) is not int
             or type(gap.get("job_id")) is not int
             for gap in pre_capture_gaps

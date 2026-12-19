@@ -14,7 +14,7 @@ from cbb_state import StateStore, key_material
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
 # Already published during the 2382 incident: evaluate for records, never notify.
-INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403))
+INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403), (2409, 2410))
 
 
 def run(args, *, check=True, timeout=120, env=None):
@@ -71,7 +71,7 @@ def gh_json(repo, endpoint):
     ).stdout)
 
 
-def pre_capture_gap(repo, publisher):
+def verified_publisher_gap(repo, publisher):
     # A missing/expired artifact or even a failed run is not enough.
     if (publisher.get("status"), publisher.get("conclusion"), publisher.get("run_attempt")) != (
         "completed", "failure", 1
@@ -89,20 +89,32 @@ def pre_capture_gap(repo, publisher):
         step["name"]: step["conclusion"]
         for step in job.get("steps", [])
     }
-    if names.get("Restore propline-game-odds-data Git snapshot") != "failure":
-        return None
-    if any(names.get(name) != "skipped" for name in (
-        "Build and validate a complete replacement",
-        "Detect newly observed upcoming main markets",
-        "Publish validated odds to dedicated Git branch",
-        "Preserve the exact opening state for delayed analysis",
-    )):
+    seq = publisher["run_number"]
+    identity = (seq, run_id, job["id"])
+    if (names.get("Restore propline-game-odds-data Git snapshot") == "failure"
+        and all(names.get(step) == "skipped" for step in (
+            "Build and validate a complete replacement",
+            "Detect newly observed upcoming main markets",
+            "Publish validated odds to dedicated Git branch",
+            "Preserve the exact opening state for delayed analysis",
+        ))):
+        reason = "snapshot_restore_failed_before_capture"
+    elif (identity == (2408, 50417280630, 155558429034)
+        and names.get("Build and validate a complete replacement") == "success"
+        and names.get("Detect newly observed upcoming main markets") == "success"
+        and names.get("Publish validated odds to dedicated Git branch") == "failure"
+        and names.get("Preserve the exact opening state for delayed analysis") == "skipped"
+        and names.get("Send the just-published CBB opening snapshot to the model") == "skipped"):
+        # Audited incident only: 2409's restored previous.json is identical to
+        # 2407's published latest.json. 2408 never became the branch snapshot.
+        reason = "capture_unpublished_2408"
+    else:
         return None
     art = gh_json(repo, f"runs/{run_id}/artifacts?per_page=100")
     if art["total_count"] != 0 or art["artifacts"]:
         return None
     return {"sequence": publisher["run_number"], "run_id": run_id,
-            "job_id": job["id"], "reason": "snapshot_restore_failed_before_capture"}
+            "job_id": job["id"], "reason": reason}
 
 
 def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, artifact_root):
@@ -120,11 +132,11 @@ def find_missing_receipts(repo, publisher_run, first_sequence, last_sequence, ar
             run_id, sequence = publisher.get("id"), publisher.get("run_number")
             if not isinstance(run_id, int) or run_id >= current_run_id or sequence not in needed:
                 continue
-            gap = pre_capture_gap(repo, publisher)
+            gap = verified_publisher_gap(repo, publisher)
             if gap is not None:
                 gaps[sequence] = gap
                 needed.remove(sequence)
-                print(f"::warning::Publisher run {run_id} (sequence {sequence}) failed before odds capture.")
+                print(f"::warning::Publisher run {run_id} (sequence {sequence}) recorded gap: {gap['reason']}.")
                 continue
             target = artifact_root / f"publisher-{run_id}"
             target.mkdir(parents=True, exist_ok=True)

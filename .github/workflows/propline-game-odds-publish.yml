@@ -90,6 +90,30 @@ jobs:
             --state data/opening-market-alerts/v1/state.json \
             --sports "$OPENING_MARKET_SPORTS"
 
+      - name: Validate the opening state before archival
+        if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
+        id: verify_cbb_archive
+        run: |
+          PYTHONPATH=action/scripts python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from cbb_opening_evaluation import verify_receipt
+          state = json.loads(Path("data/opening-market-alerts/v1/state.json").read_text())
+          receipt = verify_receipt(state, state["cbb_receipt"]["id"])
+          if receipt["poll"]["sequence"] != int(os.environ["GITHUB_RUN_NUMBER"]):
+              raise SystemExit("Refusing to archive a previous publisher receipt.")
+          PY
+
+      - name: Preserve the exact opening state for delayed analysis
+        if: ${{ steps.verify_cbb_archive.outcome == 'success' }}
+        id: cbb_archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: cbb-opening-state
+          path: data/opening-market-alerts/v1/state.json
+          if-no-files-found: error
+          overwrite: true
+
       - name: Publish validated odds to dedicated Git branch
         working-directory: data
         env:
@@ -133,17 +157,8 @@ jobs:
           fi
           python ../action/scripts/snapshot_git.py publish --advance-local-head --branch 'propline-game-odds-data' --path 'game-odds' --path 'game-card-odds/v2' --path 'NCAAB Dashboard' "${state_paths[@]}"
 
-      - name: Preserve the exact opening state for delayed analysis
-        if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: cbb-opening-state
-          path: data/opening-market-alerts/v1/state.json
-          if-no-files-found: error
-          overwrite: true
-
       - name: Send the just-published CBB opening snapshot to the model
-        if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
+        if: ${{ success() && steps.cbb_archive.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 action/scripts/dispatch_cbb_poll.py --state data/opening-market-alerts/v1/state.json
