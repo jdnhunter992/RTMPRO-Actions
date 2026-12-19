@@ -183,6 +183,8 @@ def process(
     paper_recovery=False,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
+    from cbb_book_followups import register, followups
+    from cbb_opening_evaluation import fixture_index
     from side_feed import ALIASES
 
     live_board = read(boards / "live.json")
@@ -286,6 +288,7 @@ def process(
                 allow_nan=False,
             )
         )
+        register(root, queue, fixture_index(live_board["games"], aliases, poll["events"]))
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
@@ -296,6 +299,8 @@ def process(
         return counts
     delivery = deliver(queue, ledger, send)
     counts.update(delivery)
+    followups(root, state, ledger, send)
+    store.save()
     try:
         counts["slack_summary_parts"] = send_summary(
             analysis, receipt_id, poll["sequence"], delivery, queue
