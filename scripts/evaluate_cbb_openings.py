@@ -186,8 +186,7 @@ def process(
     paper_recovery=False,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
-    from cbb_book_followups import followups, prepare_followup_candidates, register_accepted
-    from cbb_opening_evaluation import fixture_index
+    from cbb_book_followups import followups, register_accepted
     from side_feed import ALIASES
 
     live_board = read(boards / "live.json")
@@ -208,6 +207,7 @@ def process(
     poll = data["poll"]
     last = root / "receipt.json"
     previous = read(last) if last.exists() else None
+    aliases = merge_aliases(read(ALIASES), identities["aliases"])
     counts = Counter()
     if previous and previous["id"] == receipt_id:
         # Same receipt can retry a definite rejection. The ledger owns delivery.
@@ -235,7 +235,6 @@ def process(
                 "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
             )
         verify_source(source, previous, root, side_board["generated_at"])
-        aliases = merge_aliases(read(ALIASES), identities["aliases"])
         model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
         release = read(boards / "released.json")
         try:
@@ -281,7 +280,6 @@ def process(
             )
             counts["paper_candidates"] = len(queue)
             queue = []
-        prepare_followup_candidates(queue, fixture_index(live_board["games"], aliases, poll["events"]), aliases, poll["events"])
         last.write_text(
             json.dumps(
                 {
@@ -311,7 +309,8 @@ def process(
         register_accepted(root, accepted)
         # Persist accepted watches before attempting any follow-up.
         store.save()
-    counts.update(followups(root, state, ledger, send))
+    counts.update(followups(root, state, ledger, send, games=live_board["games"],
+                            aliases=aliases, events=poll["events"]))
     store.save()
     try:
         counts["slack_summary_parts"] = send_summary(

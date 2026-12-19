@@ -6,23 +6,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from alert_ledger import game_key
+from cbb_opening_evaluation import fixture_index
 from cbb_poll import canonical, stamp
 
 BOOKS = {"fliff", "novig", "kalshi", "courtside", "polymarket", "polymarket_us"}
-
-
-def prepare_followup_candidates(queue, matches, aliases, events):
-    """Save context with each pending alert, without authorizing a follow-up."""
-    home_ids = {e["id"]: aliases.get(e["home_team"]) for e in events}
-    inverse = {}
-    for eid, gid in matches.items():
-        inverse.setdefault(gid, []).append(eid)
-    for item in queue:
-        ids = inverse.get(item["alert"]["game_id"], [])
-        if len(ids) == 1:
-            item["followup_context"] = {
-                "event_id": ids[0], "provider_home_id": home_ids.get(ids[0]),
-            }
 
 
 def register_accepted(root, accepted):
@@ -31,16 +18,13 @@ def register_accepted(root, accepted):
     # Old watches tracked queued candidates, not confirmed API acceptance.
     watches = {key: watch for key, watch in watches.items() if watch.get("accepted_at")}
     for item, accepted_at in accepted:
-        context = item.get("followup_context")
-        if context is None:
-            continue
         a, g = item["alert"], item["game"]
         key = game_key(a["game_id"], a["market"])
-        watches[key] = {"alert": a, "game": g, "accepted_at": accepted_at, **context}
+        watches[key] = {"alert": a, "game": g, "accepted_at": accepted_at}
     path.write_text(json.dumps(watches, separators=(",", ":")))
 
 
-def followups(root, state, ledger, send):
+def followups(root, state, ledger, send, *, games, aliases, events):
     path = root / "followups.json"
     counts = Counter(followup_attempted=0, followup_accepted=0,
                      followup_rejected=0, followup_unknown=0)
@@ -48,6 +32,9 @@ def followups(root, state, ledger, send):
         return counts
     watches = json.loads(path.read_text())
     now = datetime.now(UTC)
+    # Use the full board so two plausible canonical fixtures stay ambiguous.
+    matches = fixture_index(games, aliases, events)
+    provider_events = {event["id"]: event for event in events}
     for key, watch in list(watches.items()):
         a, g = watch["alert"], watch["game"]
         if stamp(g["tipoff"]) <= now or not watch.get("accepted_at"):
@@ -56,18 +43,25 @@ def followups(root, state, ledger, send):
         accepted_at = stamp(watch["accepted_at"])
         for row in state["markets"].values():
             book = canonical(row.get("bookmaker", ""))
+            eid = row.get("event_id")
             if (book not in BOOKS or row.get("sport") != "ncaab"
-                or row.get("event_id") != watch["event_id"]
+                or matches.get(eid) != a["game_id"]
                 or row.get("market") != a["market"] or row.get("period") != "full_game"
                 or row.get("status") == "baseline" or not row.get("first_observed_at")
                 or not accepted_at < stamp(row["first_observed_at"]) < stamp(g["tipoff"])):
+                continue
+            event = provider_events[eid]
+            if (row.get("home_team") != event["home_team"]
+                or row.get("away_team") != event["away_team"]
+                or not row.get("start_time")
+                or stamp(row["start_time"]) != stamp(event["commence_time"])):
                 continue
             side = a["side"].lower()
             if a["market"] == "spread":
                 # Resolve using the projected team name where possible; provider
                 # orientation can differ for neutral-site fixtures.
                 team = a.get("team")
-                home_id = watch.get("provider_home_id")
+                home_id = aliases.get(event["home_team"])
                 if not home_id:
                     continue
                 if team == g["home"]:
