@@ -11,9 +11,10 @@ from cbb_poll import canonical, stamp
 BOOKS = {"fliff", "novig", "kalshi", "courtside", "polymarket", "polymarket_us"}
 
 
-def register(root, queue, matches):
+def register(root, queue, matches, aliases, events):
     path = root / "followups.json"
     watches = json.loads(path.read_text()) if path.exists() else {}
+    home_ids = {e["id"]: aliases.get(e["home_team"]) for e in events}
     inverse = {}
     for eid, gid in matches.items():
         inverse.setdefault(gid, []).append(eid)
@@ -23,7 +24,7 @@ def register(root, queue, matches):
         if len(ids) != 1:
             continue
         key = game_key(a["game_id"], a["market"])
-        watches.setdefault(key, {"alert": a, "game": g, "event_id": ids[0]})
+        watches.setdefault(key, {"alert": a, "game": g, "event_id": ids[0], "provider_home_id": home_ids.get(ids[0])})
     path.write_text(json.dumps(watches, separators=(",", ":")))
 
 
@@ -59,11 +60,19 @@ def followups(root, state, ledger, send):
                 # Resolve using the projected team name where possible; provider
                 # orientation can differ for neutral-site fixtures.
                 team = a.get("team")
-                side = next((s for s in ("home", "away") if row.get(s+"_team") == team), None)
-                if side is None:
-                    side = a["side"].lower()
+                home_id = watch.get("provider_home_id")
+                if not home_id:
+                    continue
+                if team == g["home"]:
+                    side = "home" if home_id == g["home_id"] else "away"
+                elif team == g["away"]:
+                    side = "away" if home_id == g["home_id"] else "home"
+                else:
+                    continue
             quote = (row.get("quote") or {}).get(side, {})
             if quote.get("line") != a["line"] or quote.get("price") is None:
+                continue
+            if book == a["book"]:
                 continue
             normalized = "polymarket" if book == "polymarket_us" else book
             raw = json.dumps(["cbb-followup", key, normalized], separators=(",", ":"))
