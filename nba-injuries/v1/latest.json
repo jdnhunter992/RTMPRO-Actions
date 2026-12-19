@@ -1,0 +1,1777 @@
+{
+  "listed_player_count": 26,
+  "player_metrics": {
+    "all_players_matched": false,
+    "available": true,
+    "bpm_82_game_average_status_counts": {
+      "matched": 19,
+      "no_player_page_link": 7
+    },
+    "bpm_daily_cache": {
+      "blocked_until_epoch": 0.0,
+      "date_et": "2026-12-19",
+      "entries": {
+        "aaron gordon": {
+          "dbpm": -0.4,
+          "obpm": 0.7,
+          "player_url": "https://www.basketball-reference.com/players/g/gordoaa01.html"
+        },
+        "aaron wiggins": {
+          "dbpm": -0.1,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/w/wiggiaa01.html"
+        },
+        "aj johnson": {
+          "dbpm": -2.5,
+          "obpm": -5.9,
+          "player_url": "https://www.basketball-reference.com/players/j/johnsaj01.html"
+        },
+        "alex caruso": {
+          "dbpm": 2.6,
+          "obpm": -1.4,
+          "player_url": "https://www.basketball-reference.com/players/c/carusal01.html"
+        },
+        "alex karaban": {
+          "dbpm": -3.3,
+          "obpm": -7.4,
+          "player_url": "https://www.basketball-reference.com/players/k/karabal01.html"
+        },
+        "alex sarr": {
+          "dbpm": -0.5,
+          "obpm": -0.9,
+          "player_url": "https://www.basketball-reference.com/players/s/sarral01.html"
+        },
+        "amari williams": {
+          "dbpm": 2.8,
+          "obpm": -5.5,
+          "player_url": "https://www.basketball-reference.com/players/w/william01.html"
+        },
+        "andrew wiggins": {
+          "dbpm": -1.2,
+          "obpm": 0.0,
+          "player_url": "https://www.basketball-reference.com/players/w/wiggian01.html"
+        },
+        "anthony davis": {
+          "dbpm": 1.4,
+          "obpm": 4.3,
+          "player_url": "https://www.basketball-reference.com/players/d/davisan02.html"
+        },
+        "anthony edwards": {
+          "dbpm": -0.2,
+          "obpm": 2.4,
+          "player_url": "https://www.basketball-reference.com/players/e/edwaran01.html"
+        },
+        "asa newell": {
+          "dbpm": -0.5,
+          "obpm": -1.3,
+          "player_url": "https://www.basketball-reference.com/players/n/newelas01.html"
+        },
+        "baylor scheierman": {
+          "dbpm": 1.2,
+          "obpm": -0.9,
+          "player_url": "https://www.basketball-reference.com/players/s/scheiba01.html"
+        },
+        "ben saraf": {
+          "dbpm": -1.7,
+          "obpm": -5.6,
+          "player_url": "https://www.basketball-reference.com/players/s/sarafbe01.html"
+        },
+        "bennedict mathurin": {
+          "dbpm": -2.0,
+          "obpm": -1.3,
+          "player_url": "https://www.basketball-reference.com/players/m/mathube01.html"
+        },
+        "bogoljub markovic": {
+          "dbpm": -1.9,
+          "obpm": 0.9,
+          "player_url": "https://www.basketball-reference.com/players/m/markobo01.html"
+        },
+        "bones hyland": {
+          "dbpm": -0.2,
+          "obpm": 0.9,
+          "player_url": "https://www.basketball-reference.com/players/h/hylanbo01.html"
+        },
+        "bronny james": {
+          "dbpm": -1.1,
+          "obpm": -4.4,
+          "player_url": "https://www.basketball-reference.com/players/j/jamesbr02.html"
+        },
+        "bruce thornton": {
+          "dbpm": -2.5,
+          "obpm": -0.6,
+          "player_url": "https://www.basketball-reference.com/players/t/thornbr01.html"
+        },
+        "bryce mc gowens": {
+          "dbpm": -1.0,
+          "obpm": -3.2,
+          "player_url": "https://www.basketball-reference.com/players/m/mcgowbr01.html"
+        },
+        "cade cunningham": {
+          "dbpm": -0.1,
+          "obpm": 2.5,
+          "player_url": "https://www.basketball-reference.com/players/c/cunnica01.html"
+        },
+        "caleb martin": {
+          "dbpm": 0.6,
+          "obpm": -2.1,
+          "player_url": "https://www.basketball-reference.com/players/m/martica02.html"
+        },
+        "caleb wilson": {
+          "dbpm": -1.2,
+          "obpm": -0.3,
+          "player_url": "https://www.basketball-reference.com/players/w/wilsoca01.html"
+        },
+        "cam whitmore": {
+          "dbpm": -0.9,
+          "obpm": 0.6,
+          "player_url": "https://www.basketball-reference.com/players/w/whitmca01.html"
+        },
+        "cameron boozer": {
+          "dbpm": 0.9,
+          "obpm": 1.4,
+          "player_url": "https://www.basketball-reference.com/players/b/boozeca02.html"
+        },
+        "caris le vert": {
+          "dbpm": 0.1,
+          "obpm": -0.4,
+          "player_url": "https://www.basketball-reference.com/players/l/leverca01.html"
+        },
+        "cason wallace": {
+          "dbpm": 2.4,
+          "obpm": -1.6,
+          "player_url": "https://www.basketball-reference.com/players/w/wallaca01.html"
+        },
+        "chaney johnson": {
+          "dbpm": -0.1,
+          "obpm": -2.1,
+          "player_url": "https://www.basketball-reference.com/players/j/johnsch06.html"
+        },
+        "chet holmgren": {
+          "dbpm": 1.7,
+          "obpm": 1.8,
+          "player_url": "https://www.basketball-reference.com/players/h/holmgch01.html"
+        },
+        "chris youngblood": {
+          "dbpm": -0.2,
+          "obpm": -3.3,
+          "player_url": "https://www.basketball-reference.com/players/y/youngch01.html"
+        },
+        "cj mc collum": {
+          "dbpm": -1.1,
+          "obpm": 2.2,
+          "player_url": "https://www.basketball-reference.com/players/m/mccolcj01.html"
+        },
+        "coby white": {
+          "dbpm": -1.3,
+          "obpm": -0.1,
+          "player_url": "https://www.basketball-reference.com/players/w/whiteco01.html"
+        },
+        "collin gillespie": {
+          "dbpm": 0.5,
+          "obpm": 1.4,
+          "player_url": "https://www.basketball-reference.com/players/g/gilleco01.html"
+        },
+        "collin murray boyles": {
+          "dbpm": 1.4,
+          "obpm": -1.0,
+          "player_url": "https://www.basketball-reference.com/players/m/murraco01.html"
+        },
+        "cormac ryan": {
+          "dbpm": -1.6,
+          "obpm": 1.7,
+          "player_url": "https://www.basketball-reference.com/players/r/ryanco01.html"
+        },
+        "dailyn swain": {
+          "dbpm": -0.9,
+          "obpm": -4.0,
+          "player_url": "https://www.basketball-reference.com/players/s/swainda01.html"
+        },
+        "damian lillard": {
+          "dbpm": -0.9,
+          "obpm": 5.4,
+          "player_url": "https://www.basketball-reference.com/players/l/lillada01.html"
+        },
+        "darryn peterson": {
+          "dbpm": 0.0,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/p/peterda02.html"
+        },
+        "davion mitchell": {
+          "dbpm": -0.5,
+          "obpm": -1.8,
+          "player_url": "https://www.basketball-reference.com/players/m/mitchda01.html"
+        },
+        "de aaron fox": {
+          "dbpm": -0.5,
+          "obpm": 1.5,
+          "player_url": "https://www.basketball-reference.com/players/f/foxde01.html"
+        },
+        "de anthony melton": {
+          "dbpm": 1.4,
+          "obpm": -1.1,
+          "player_url": "https://www.basketball-reference.com/players/m/meltode01.html"
+        },
+        "derrick jones": {
+          "dbpm": 0.3,
+          "obpm": -1.0,
+          "player_url": "https://www.basketball-reference.com/players/j/jonesde02.html"
+        },
+        "devin carter": {
+          "dbpm": -0.6,
+          "obpm": -2.5,
+          "player_url": "https://www.basketball-reference.com/players/c/cartede02.html"
+        },
+        "dillon mitchell": {
+          "dbpm": -0.1,
+          "obpm": -0.2,
+          "player_url": "https://www.basketball-reference.com/players/m/mitchdi01.html"
+        },
+        "drake powell": {
+          "dbpm": -1.4,
+          "obpm": -4.6,
+          "player_url": "https://www.basketball-reference.com/players/p/poweldr01.html"
+        },
+        "draymond green": {
+          "dbpm": 2.7,
+          "obpm": -0.7,
+          "player_url": "https://www.basketball-reference.com/players/g/greendr01.html"
+        },
+        "drew peterson": {
+          "dbpm": 0.4,
+          "obpm": -2.9,
+          "player_url": "https://www.basketball-reference.com/players/p/peterdr01.html"
+        },
+        "drew timme": {
+          "dbpm": -2.1,
+          "obpm": -2.5,
+          "player_url": "https://www.basketball-reference.com/players/t/timmedr01.html"
+        },
+        "egor demin": {
+          "dbpm": -1.3,
+          "obpm": -1.4,
+          "player_url": "https://www.basketball-reference.com/players/d/demineg01.html"
+        },
+        "ernest udeh": {
+          "dbpm": 28.9,
+          "obpm": -27.3,
+          "player_url": "https://www.basketball-reference.com/players/u/udehjer01.html"
+        },
+        "felix okpara": {
+          "dbpm": -1.3,
+          "obpm": 4.8,
+          "player_url": "https://www.basketball-reference.com/players/o/okparfe01.html"
+        },
+        "franz wagner": {
+          "dbpm": -0.1,
+          "obpm": 1.1,
+          "player_url": "https://www.basketball-reference.com/players/w/wagnefr01.html"
+        },
+        "gg jackson": {
+          "dbpm": -1.5,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/j/jacksgg01.html"
+        },
+        "goga bitadze": {
+          "dbpm": 1.8,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/b/bitadgo01.html"
+        },
+        "hannes steinbach": {
+          "dbpm": -1.6,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/s/steinha02.html"
+        },
+        "harrison ingram": {
+          "dbpm": 0.7,
+          "obpm": -0.6,
+          "player_url": "https://www.basketball-reference.com/players/i/ingraha01.html"
+        },
+        "isaac jones": {
+          "dbpm": -0.9,
+          "obpm": -1.6,
+          "player_url": "https://www.basketball-reference.com/players/j/jonesis01.html"
+        },
+        "isaiah evans": {
+          "dbpm": -4.2,
+          "obpm": -15.7,
+          "player_url": "https://www.basketball-reference.com/players/e/evansis01.html"
+        },
+        "isaiah joe": {
+          "dbpm": -0.1,
+          "obpm": 0.9,
+          "player_url": "https://www.basketball-reference.com/players/j/joeis01.html"
+        },
+        "jaden bradley": {
+          "dbpm": 1.0,
+          "obpm": -6.3,
+          "player_url": "https://www.basketball-reference.com/players/b/bradlja02.html"
+        },
+        "jaime jaquez": {
+          "dbpm": 0.0,
+          "obpm": -0.9,
+          "player_url": "https://www.basketball-reference.com/players/j/jaqueja01.html"
+        },
+        "jalen duren": {
+          "dbpm": 0.5,
+          "obpm": 1.5,
+          "player_url": "https://www.basketball-reference.com/players/d/durenja01.html"
+        },
+        "jalen johnson": {
+          "dbpm": 1.2,
+          "obpm": 1.0,
+          "player_url": "https://www.basketball-reference.com/players/j/johnsja05.html"
+        },
+        "jalen williams": {
+          "dbpm": 0.8,
+          "obpm": 1.3,
+          "player_url": "https://www.basketball-reference.com/players/w/willija06.html"
+        },
+        "jamison battle": {
+          "dbpm": -1.3,
+          "obpm": -0.4,
+          "player_url": "https://www.basketball-reference.com/players/b/battlja01.html"
+        },
+        "jaron pierre": {
+          "dbpm": -3.2,
+          "obpm": -5.3,
+          "player_url": "https://www.basketball-reference.com/players/p/pierrja01.html"
+        },
+        "javonte green": {
+          "dbpm": 1.3,
+          "obpm": -1.2,
+          "player_url": "https://www.basketball-reference.com/players/g/greenja02.html"
+        },
+        "jaylin sellers": {
+          "dbpm": 1.3,
+          "obpm": 2.5,
+          "player_url": "https://www.basketball-reference.com/players/s/selleja01.html"
+        },
+        "jett howard": {
+          "dbpm": -1.1,
+          "obpm": -2.4,
+          "player_url": "https://www.basketball-reference.com/players/h/howarje01.html"
+        },
+        "joan beringer": {
+          "dbpm": 1.6,
+          "obpm": 0.4,
+          "player_url": "https://www.basketball-reference.com/players/b/berinjo01.html"
+        },
+        "john tonje": {
+          "dbpm": -0.1,
+          "obpm": -2.5,
+          "player_url": "https://www.basketball-reference.com/players/t/tonjejo01.html"
+        },
+        "john ukomadu": {
+          "dbpm": 1.7,
+          "obpm": 3.9,
+          "player_url": "https://www.basketball-reference.com/players/u/ukomajo01.html"
+        },
+        "jonas aidoo": {
+          "dbpm": -0.1,
+          "obpm": -2.1,
+          "player_url": "https://www.basketball-reference.com/players/a/aidoojo01.html"
+        },
+        "jonathan kuminga": {
+          "dbpm": -0.1,
+          "obpm": -0.9,
+          "player_url": "https://www.basketball-reference.com/players/k/kuminjo01.html"
+        },
+        "jonathan mogbo": {
+          "dbpm": 1.1,
+          "obpm": -3.0,
+          "player_url": "https://www.basketball-reference.com/players/m/mogbojo01.html"
+        },
+        "jordan clarkson": {
+          "dbpm": -1.7,
+          "obpm": 0.6,
+          "player_url": "https://www.basketball-reference.com/players/c/clarkjo01.html"
+        },
+        "josh green": {
+          "dbpm": 0.2,
+          "obpm": -2.9,
+          "player_url": "https://www.basketball-reference.com/players/g/greenjo02.html"
+        },
+        "joshua jefferson": {
+          "dbpm": -21.1,
+          "obpm": -31.5,
+          "player_url": "https://www.basketball-reference.com/players/j/jeffejo01.html"
+        },
+        "jrue holiday": {
+          "dbpm": 0.2,
+          "obpm": 1.5,
+          "player_url": "https://www.basketball-reference.com/players/h/holidjr01.html"
+        },
+        "julian reese": {
+          "dbpm": -2.2,
+          "obpm": -3.2,
+          "player_url": "https://www.basketball-reference.com/players/r/reeseju01.html"
+        },
+        "justin champagnie": {
+          "dbpm": -0.6,
+          "obpm": 0.0,
+          "player_url": "https://www.basketball-reference.com/players/c/champju01.html"
+        },
+        "karim lopez": {
+          "dbpm": 1.0,
+          "obpm": 0.3,
+          "player_url": "https://www.basketball-reference.com/players/l/lopezka01.html"
+        },
+        "karlo matkovic": {
+          "dbpm": 0.0,
+          "obpm": -1.0,
+          "player_url": "https://www.basketball-reference.com/players/m/matkoka01.html"
+        },
+        "kawhi leonard": {
+          "dbpm": 1.8,
+          "obpm": 4.7,
+          "player_url": "https://www.basketball-reference.com/players/l/leonaka01.html"
+        },
+        "keegan murray": {
+          "dbpm": -0.8,
+          "obpm": -0.6,
+          "player_url": "https://www.basketball-reference.com/players/m/murrake02.html"
+        },
+        "keldon johnson": {
+          "dbpm": -1.2,
+          "obpm": 0.2,
+          "player_url": "https://www.basketball-reference.com/players/j/johnske04.html"
+        },
+        "keshad johnson": {
+          "dbpm": 0.1,
+          "obpm": -1.4,
+          "player_url": "https://www.basketball-reference.com/players/j/johnske10.html"
+        },
+        "khalifa diop": {
+          "dbpm": -9.2,
+          "obpm": -26.2,
+          "player_url": "https://www.basketball-reference.com/players/d/diopkh01.html"
+        },
+        "koa peat": {
+          "dbpm": -2.5,
+          "obpm": -0.5,
+          "player_url": "https://www.basketball-reference.com/players/p/peatko01.html"
+        },
+        "kobe bufkin": {
+          "dbpm": -1.1,
+          "obpm": -4.5,
+          "player_url": "https://www.basketball-reference.com/players/b/bufkiko01.html"
+        },
+        "kon knueppel": {
+          "dbpm": -0.4,
+          "obpm": 3.1,
+          "player_url": "https://www.basketball-reference.com/players/k/knuepko01.html"
+        },
+        "kris dunn": {
+          "dbpm": 1.7,
+          "obpm": -2.7,
+          "player_url": "https://www.basketball-reference.com/players/d/dunnkr01.html"
+        },
+        "kyle kuzma": {
+          "dbpm": -1.1,
+          "obpm": -0.5,
+          "player_url": "https://www.basketball-reference.com/players/k/kuzmaky01.html"
+        },
+        "kyrie irving": {
+          "dbpm": -0.3,
+          "obpm": 4.7,
+          "player_url": "https://www.basketball-reference.com/players/i/irvinky01.html"
+        },
+        "landry shamet": {
+          "dbpm": -0.7,
+          "obpm": -1.0,
+          "player_url": "https://www.basketball-reference.com/players/s/shamela01.html"
+        },
+        "liam mc neeley": {
+          "dbpm": -0.4,
+          "obpm": -2.3,
+          "player_url": "https://www.basketball-reference.com/players/m/mcneeli01.html"
+        },
+        "luka doncic": {
+          "dbpm": 1.1,
+          "obpm": 6.7,
+          "player_url": "https://www.basketball-reference.com/players/d/doncilu01.html"
+        },
+        "luke kennard": {
+          "dbpm": -0.3,
+          "obpm": 0.3,
+          "player_url": "https://www.basketball-reference.com/players/k/kennalu01.html"
+        },
+        "malik dia": {
+          "dbpm": -0.7,
+          "obpm": -9.0,
+          "player_url": "https://www.basketball-reference.com/players/d/diama01.html"
+        },
+        "maliq brown": {
+          "dbpm": 3.5,
+          "obpm": -0.7,
+          "player_url": "https://www.basketball-reference.com/players/b/brownma05.html"
+        },
+        "miles mc bride": {
+          "dbpm": 0.6,
+          "obpm": -1.0,
+          "player_url": "https://www.basketball-reference.com/players/m/mcbrimi01.html"
+        },
+        "mohamed diawara": {
+          "dbpm": 0.1,
+          "obpm": -2.4,
+          "player_url": "https://www.basketball-reference.com/players/d/diawamo01.html"
+        },
+        "moritz wagner": {
+          "dbpm": 0.1,
+          "obpm": 0.1,
+          "player_url": "https://www.basketball-reference.com/players/w/wagnemo01.html"
+        },
+        "myles turner": {
+          "dbpm": 0.9,
+          "obpm": -0.3,
+          "player_url": "https://www.basketball-reference.com/players/t/turnemy01.html"
+        },
+        "nate ament": {
+          "dbpm": -2.4,
+          "obpm": -4.0,
+          "player_url": "https://www.basketball-reference.com/players/a/amentna01.html"
+        },
+        "noa essengue": {
+          "dbpm": -0.9,
+          "obpm": -5.1,
+          "player_url": "https://www.basketball-reference.com/players/e/essenno01.html"
+        },
+        "nolan traore": {
+          "dbpm": -1.7,
+          "obpm": -3.4,
+          "player_url": "https://www.basketball-reference.com/players/t/traorno01.html"
+        },
+        "paolo banchero": {
+          "dbpm": -0.1,
+          "obpm": 1.2,
+          "player_url": "https://www.basketball-reference.com/players/b/banchpa01.html"
+        },
+        "paul reed": {
+          "dbpm": 1.9,
+          "obpm": -0.2,
+          "player_url": "https://www.basketball-reference.com/players/r/reedpa01.html"
+        },
+        "payton pritchard": {
+          "dbpm": -0.2,
+          "obpm": 1.6,
+          "player_url": "https://www.basketball-reference.com/players/p/pritcpa01.html"
+        },
+        "pelle larsson": {
+          "dbpm": 0.1,
+          "obpm": -1.9,
+          "player_url": "https://www.basketball-reference.com/players/l/larsspe01.html"
+        },
+        "pj hall": {
+          "dbpm": -0.5,
+          "obpm": -1.7,
+          "player_url": "https://www.basketball-reference.com/players/h/hallpj01.html"
+        },
+        "pj washington": {
+          "dbpm": 0.0,
+          "obpm": -1.2,
+          "player_url": "https://www.basketball-reference.com/players/w/washipj01.html"
+        },
+        "quentin grimes": {
+          "dbpm": -0.3,
+          "obpm": -0.4,
+          "player_url": "https://www.basketball-reference.com/players/g/grimequ01.html"
+        },
+        "quinten post": {
+          "dbpm": -0.1,
+          "obpm": -0.9,
+          "player_url": "https://www.basketball-reference.com/players/p/postqu01.html"
+        },
+        "rui hachimura": {
+          "dbpm": -1.2,
+          "obpm": -0.8,
+          "player_url": "https://www.basketball-reference.com/players/h/hachiru01.html"
+        },
+        "scottie barnes": {
+          "dbpm": 0.9,
+          "obpm": 1.6,
+          "player_url": "https://www.basketball-reference.com/players/b/barnesc01.html"
+        },
+        "sergio de larrea": {
+          "dbpm": -3.1,
+          "obpm": -1.8,
+          "player_url": "https://www.basketball-reference.com/players/d/delarse01.html"
+        },
+        "stephen curry": {
+          "dbpm": 0.2,
+          "obpm": 6.3,
+          "player_url": "https://www.basketball-reference.com/players/c/curryst01.html"
+        },
+        "steven adams": {
+          "dbpm": 0.3,
+          "obpm": 0.2,
+          "player_url": "https://www.basketball-reference.com/players/a/adamsst01.html"
+        },
+        "taurean prince": {
+          "dbpm": -0.2,
+          "obpm": -1.8,
+          "player_url": "https://www.basketball-reference.com/players/p/princta02.html"
+        },
+        "terrence shannon": {
+          "dbpm": -0.3,
+          "obpm": -1.2,
+          "player_url": "https://www.basketball-reference.com/players/s/shannte01.html"
+        },
+        "tobe awaka": {
+          "dbpm": -0.5,
+          "obpm": 0.9,
+          "player_url": "https://www.basketball-reference.com/players/a/awakato01.html"
+        },
+        "trayce jackson davis": {
+          "dbpm": 1.0,
+          "obpm": 0.7,
+          "player_url": "https://www.basketball-reference.com/players/j/jackstr02.html"
+        },
+        "trevon brazile": {
+          "dbpm": -1.3,
+          "obpm": -0.5,
+          "player_url": "https://www.basketball-reference.com/players/b/brazitr01.html"
+        },
+        "ty jerome": {
+          "dbpm": 0.0,
+          "obpm": 1.2,
+          "player_url": "https://www.basketball-reference.com/players/j/jeromty01.html"
+        },
+        "tyler herro": {
+          "dbpm": -0.9,
+          "obpm": 1.7,
+          "player_url": "https://www.basketball-reference.com/players/h/herroty01.html"
+        },
+        "vit krejci": {
+          "dbpm": 0.0,
+          "obpm": -2.0,
+          "player_url": "https://www.basketball-reference.com/players/k/krejcvi01.html"
+        },
+        "wendell carter": {
+          "dbpm": 0.3,
+          "obpm": -0.7,
+          "player_url": "https://www.basketball-reference.com/players/c/cartewe01.html"
+        },
+        "zack austin": {
+          "dbpm": 1.1,
+          "obpm": 2.4,
+          "player_url": "https://www.basketball-reference.com/players/a/austiza01.html"
+        },
+        "zeke nnaji": {
+          "dbpm": -0.4,
+          "obpm": -2.3,
+          "player_url": "https://www.basketball-reference.com/players/n/nnajize01.html"
+        }
+      }
+    },
+    "bpm_source": "Each injured player's Basketball-Reference profile, Advanced table, 82 Game Avg row",
+    "coverage": {
+      "complete_coverage_rate": 0.7308,
+      "matched": 19,
+      "no_current_season_row": 7,
+      "partial": 0,
+      "player_count": 26,
+      "source_unavailable": 0
+    },
+    "coverage_status": "partial",
+    "error": null,
+    "fetch_method": "direct",
+    "fields": {
+      "dbpm": "Basketball-Reference player Advanced table, 82 Game Avg row DBPM",
+      "dbpm_rank": "Rank by DBPM among all unique players on the season Advanced table",
+      "minutes_per_game": "Basketball-Reference MP divided by G",
+      "minutes_per_game_rank": "Rank by minutes per game among all unique players on the season page",
+      "obpm": "Basketball-Reference player Advanced table, 82 Game Avg row OBPM",
+      "obpm_rank": "Rank by OBPM among all unique players on the season Advanced table",
+      "usg_pct": "Basketball-Reference USG%",
+      "usg_pct_rank": "Rank by USG% among all unique players on the season page"
+    },
+    "player_page_fetch_method_counts": {
+      "daily_cache": 19,
+      "not_found": 7
+    },
+    "rank_method": "Competition rank; 1 is highest, ties share rank; one season row per player from the season Advanced table",
+    "rank_population": {
+      "dbpm": 499,
+      "minutes_per_game": 499,
+      "obpm": 499,
+      "usg_pct": 500
+    },
+    "season_end_year": 2027,
+    "source": "Basketball-Reference player Advanced table 82 Game Avg row for OBPM/DBPM; season Advanced table for MPG/USG% and ranks",
+    "source_url": "https://www.basketball-reference.com/leagues/NBA_2027_advanced.html"
+  },
+  "players": [
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/w/wiggiaa01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.1,
+      "dbpm_rank": 250,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "matched",
+      "minutes_per_game": 25.653846153846153,
+      "minutes_per_game_rank": 152,
+      "obpm": -0.8,
+      "obpm_rank": 185,
+      "player_name": "Aaron Wiggins",
+      "reason": "Injury/Illness - Left Achilles Tendinitis",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": 22.0,
+      "usg_pct_rank": 114
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/n/newelas01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.5,
+      "dbpm_rank": 199,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "matched",
+      "minutes_per_game": 11.0,
+      "minutes_per_game_rank": 370,
+      "obpm": -1.3,
+      "obpm_rank": 377,
+      "player_name": "Asa Newell",
+      "reason": "Injury/Illness - Left Great Toe Surgery Injury/Illness - Right ACL Repair /",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": 15.4,
+      "usg_pct_rank": 328
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/m/mccolcj01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -1.1,
+      "dbpm_rank": 185,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "matched",
+      "minutes_per_game": 26.357142857142858,
+      "minutes_per_game_rank": 136,
+      "obpm": 2.2,
+      "obpm_rank": 201,
+      "player_name": "CJ McCollum",
+      "reason": "Injury/Illness - Left Calf Strain",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": 23.5,
+      "usg_pct_rank": 94
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Out",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Henri Veesaar",
+      "reason": "Surgery",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/j/johnsja05.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": 1.2,
+      "dbpm_rank": 80,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "matched",
+      "minutes_per_game": 33.04761904761905,
+      "minutes_per_game_rank": 39,
+      "obpm": 1.0,
+      "obpm_rank": 110,
+      "player_name": "Jalen Johnson",
+      "reason": "Injury/Illness - Right Ankle Sprain",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": 26.0,
+      "usg_pct_rank": 62
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Out",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Mouhamed Gueye",
+      "reason": "Injury/Illness - Left Foot Fracture",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Questionable",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "07:00",
+      "matchup": "ORL@ATL",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Rafael Castro",
+      "reason": "G League - Two-Way",
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/m/martica02.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Available",
+      "dbpm": 0.6,
+      "dbpm_rank": 86,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "matched",
+      "minutes_per_game": 22.736842105263158,
+      "minutes_per_game_rank": 189,
+      "obpm": -2.1,
+      "obpm_rank": 241,
+      "player_name": "Caleb Martin",
+      "reason": "Injury/Illness - Right Thumb Splint Injury/Illness - Left Fourth Finger",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": 11.3,
+      "usg_pct_rank": 458
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Out",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Dereck Lively II",
+      "reason": "Injury/Illness - Right Foot Surgery",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/h/howarje01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -1.1,
+      "dbpm_rank": 477,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "matched",
+      "minutes_per_game": 3.625,
+      "minutes_per_game_rank": 469,
+      "obpm": -2.4,
+      "obpm_rank": 316,
+      "player_name": "Jett Howard",
+      "reason": "Injury/Illness - Right Knee Sprain Injury/Illness - Left Knee Injury",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": 23.2,
+      "usg_pct_rank": 100
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/i/irvinky01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.3,
+      "dbpm_rank": 328,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "matched",
+      "minutes_per_game": 30.8,
+      "minutes_per_game_rank": 76,
+      "obpm": 4.7,
+      "obpm_rank": 40,
+      "player_name": "Kyrie Irving",
+      "reason": "Management",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": 26.6,
+      "usg_pct_rank": 51
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/w/washipj01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": 0.0,
+      "dbpm_rank": 328,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "matched",
+      "minutes_per_game": 30.454545454545453,
+      "minutes_per_game_rank": 83,
+      "obpm": -1.2,
+      "obpm_rank": 185,
+      "player_name": "P.J. Washington",
+      "reason": "Sprain",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": 18.9,
+      "usg_pct_rank": 218
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/d/delarse01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Questionable",
+      "dbpm": -3.1,
+      "dbpm_rank": 476,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "matched",
+      "minutes_per_game": 11.5,
+      "minutes_per_game_rank": 361,
+      "obpm": -1.8,
+      "obpm_rank": 301,
+      "player_name": "Sergio de Larrea",
+      "reason": "Injury/Illness - Right Knee Sprain",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": 20.3,
+      "usg_pct_rank": 161
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Doubtful",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "08:00",
+      "matchup": "CHI@DAL",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Tarik Biberovic",
+      "reason": "Injury/Illness - Right Heel Bursitis",
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/w/whitmca01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.9,
+      "dbpm_rank": 384,
+      "game_date": "2026-12-19",
+      "game_time_et": "09:00",
+      "matchup": "LAL@DEN",
+      "metrics_status": "matched",
+      "minutes_per_game": 8.0,
+      "minutes_per_game_rank": 413,
+      "obpm": 0.6,
+      "obpm_rank": 44,
+      "player_name": "Cam Whitmore",
+      "reason": "G League - Two-Way",
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets",
+      "usg_pct": 27.4,
+      "usg_pct_rank": 46
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/j/jonesde02.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Questionable",
+      "dbpm": 0.3,
+      "dbpm_rank": 199,
+      "game_date": "2026-12-19",
+      "game_time_et": "09:00",
+      "matchup": "LAL@DEN",
+      "metrics_status": "matched",
+      "minutes_per_game": 27.791666666666668,
+      "minutes_per_game_rank": 125,
+      "obpm": -1.0,
+      "obpm_rank": 163,
+      "player_name": "Derrick Jones Jr.",
+      "reason": "Trade Pending",
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets",
+      "usg_pct": 14.8,
+      "usg_pct_rank": 358
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/d/dunnkr01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Questionable",
+      "dbpm": 1.7,
+      "dbpm_rank": 33,
+      "game_date": "2026-12-19",
+      "game_time_et": "09:00",
+      "matchup": "LAL@DEN",
+      "metrics_status": "matched",
+      "minutes_per_game": 23.68,
+      "minutes_per_game_rank": 177,
+      "obpm": -2.7,
+      "obpm_rank": 324,
+      "player_name": "Kris Dunn",
+      "reason": "Trade Pending",
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets",
+      "usg_pct": 13.4,
+      "usg_pct_rank": 403
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/h/hachiru01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Questionable",
+      "dbpm": -1.2,
+      "dbpm_rank": 314,
+      "game_date": "2026-12-19",
+      "game_time_et": "09:00",
+      "matchup": "LAL@DEN",
+      "metrics_status": "matched",
+      "minutes_per_game": 29.727272727272727,
+      "minutes_per_game_rank": 95,
+      "obpm": -0.8,
+      "obpm_rank": 215,
+      "player_name": "Rui Hachimura",
+      "reason": "Trade Pending",
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets",
+      "usg_pct": 20.1,
+      "usg_pct_rank": 164
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/b/brazitr01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -1.3,
+      "dbpm_rank": 370,
+      "game_date": "2026-12-19",
+      "game_time_et": "09:00",
+      "matchup": "LAL@DEN",
+      "metrics_status": "matched",
+      "minutes_per_game": 18.0,
+      "minutes_per_game_rank": 255,
+      "obpm": -0.5,
+      "obpm_rank": 206,
+      "player_name": "Trevon Brazile",
+      "reason": "Injury/Illness - Right Thumb Sprain",
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets",
+      "usg_pct": 12.2,
+      "usg_pct_rank": 439
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/y/youngch01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.2,
+      "dbpm_rank": 250,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "matched",
+      "minutes_per_game": 10.272727272727273,
+      "minutes_per_game_rank": 378,
+      "obpm": -3.3,
+      "obpm_rank": 428,
+      "player_name": "Chris Youngblood",
+      "reason": "G League - Two-Way",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": 19.2,
+      "usg_pct_rank": 208
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/l/lillada01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.9,
+      "dbpm_rank": 351,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "matched",
+      "minutes_per_game": 29.88888888888889,
+      "minutes_per_game_rank": 91,
+      "obpm": 5.4,
+      "obpm_rank": 35,
+      "player_name": "Damian Lillard",
+      "reason": "Management Injury/Illness - Right Meniscus",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": 27.9,
+      "usg_pct_rank": 39
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Questionable",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Hansen Yang",
+      "reason": "Injury/Illness - Left Ankle Sprain",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/t/tonjejo01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": -0.1,
+      "dbpm_rank": 430,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "matched",
+      "minutes_per_game": 3.875,
+      "minutes_per_game_rank": 466,
+      "obpm": -2.5,
+      "obpm_rank": 55,
+      "player_name": "John Tonje",
+      "reason": "G League - Two-Way",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": 29.1,
+      "usg_pct_rank": 30
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/h/holidjr01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Questionable",
+      "dbpm": 0.2,
+      "dbpm_rank": 133,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "matched",
+      "minutes_per_game": 28.045454545454547,
+      "minutes_per_game_rank": 121,
+      "obpm": 1.5,
+      "obpm_rank": 73,
+      "player_name": "Jrue Holiday",
+      "reason": "Injury/Illness - Left Shoulder Strain",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": 20.4,
+      "usg_pct_rank": 157
+    },
+    {
+      "basketball_reference_player_url": null,
+      "bpm_metrics_error": "No Basketball-Reference player page link was found in the season player list",
+      "bpm_metrics_fetch_method": "not_found",
+      "bpm_metrics_status": "no_player_page_link",
+      "bpm_source": null,
+      "current_status": "Out",
+      "dbpm": null,
+      "dbpm_rank": null,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "no_current_season_row",
+      "minutes_per_game": null,
+      "minutes_per_game_rank": null,
+      "obpm": null,
+      "obpm_rank": null,
+      "player_name": "Shaedon Sharpe",
+      "reason": "Surgery",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": null,
+      "usg_pct_rank": null
+    },
+    {
+      "basketball_reference_player_url": "https://www.basketball-reference.com/players/k/krejcvi01.html",
+      "bpm_metrics_error": null,
+      "bpm_metrics_fetch_method": "daily_cache",
+      "bpm_metrics_status": "matched",
+      "bpm_source": "Basketball-Reference player Advanced table 82 Game Avg row",
+      "current_status": "Out",
+      "dbpm": 0.0,
+      "dbpm_rank": 52,
+      "game_date": "2026-12-19",
+      "game_time_et": "06:00",
+      "matchup": "POR@CHA",
+      "metrics_status": "matched",
+      "minutes_per_game": 10.285714285714286,
+      "minutes_per_game_rank": 377,
+      "obpm": -2.0,
+      "obpm_rank": 443,
+      "player_name": "Vit Krejci",
+      "reason": "Injury/Illness - Left Ankle Fracture Injury/Illness - Right Calf Injury",
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers",
+      "usg_pct": 14.2,
+      "usg_pct_rank": 375
+    }
+  ],
+  "report": {
+    "index_url": "https://official.nba.com/nba-injury-report-2026-27-season/",
+    "report_date": "2026-12-19",
+    "report_time_et": "2026-12-19 06:00 AM ET",
+    "report_url": "https://ak-static.cms.nba.com/referee/injury/Injury-Report_2026-12-19_06_00AM.pdf"
+  },
+  "schema_version": 1,
+  "season": {
+    "end_year": 2027,
+    "label": "2026-27",
+    "start_year": 2026
+  },
+  "team_count": 30,
+  "teams": [
+    {
+      "player_count": 7,
+      "report_status": "mixed",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "07:00",
+          "matchup": "ORL@ATL",
+          "player_count": 7,
+          "report_status": "submitted"
+        },
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "07:00",
+          "matchup": "OKC@ATL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "ATL",
+      "team_name": "Atlanta Hawks"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "03:00",
+          "matchup": "WAS@BKN",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "BKN",
+      "team_name": "Brooklyn Nets"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "08:00",
+          "matchup": "DET@BOS",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "BOS",
+      "team_name": "Boston Celtics"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "06:00",
+          "matchup": "POR@CHA",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "CHA",
+      "team_name": "Charlotte Hornets"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "08:00",
+          "matchup": "CHI@DAL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "CHI",
+      "team_name": "Chicago Bulls"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "UTA@CLE",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "CLE",
+      "team_name": "Cleveland Cavaliers"
+    },
+    {
+      "player_count": 7,
+      "report_status": "submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "08:00",
+          "matchup": "CHI@DAL",
+          "player_count": 7,
+          "report_status": "submitted"
+        }
+      ],
+      "team_abbreviation": "DAL",
+      "team_name": "Dallas Mavericks"
+    },
+    {
+      "player_count": 5,
+      "report_status": "submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "09:00",
+          "matchup": "LAL@DEN",
+          "player_count": 5,
+          "report_status": "submitted"
+        }
+      ],
+      "team_abbreviation": "DEN",
+      "team_name": "Denver Nuggets"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "08:00",
+          "matchup": "DET@BOS",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "DET",
+      "team_name": "Detroit Pistons"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "GSW@MIL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "GSW",
+      "team_name": "Golden State Warriors"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "03:30",
+          "matchup": "HOU@TOR",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "HOU",
+      "team_name": "Houston Rockets"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "10:00",
+          "matchup": "IND@LAC",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "IND",
+      "team_name": "Indiana Pacers"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "10:00",
+          "matchup": "IND@LAC",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "LAC",
+      "team_name": "LA Clippers"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "09:00",
+          "matchup": "LAL@DEN",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "LAL",
+      "team_name": "Los Angeles Lakers"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "04:00",
+          "matchup": "PHX@MEM",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "MEM",
+      "team_name": "Memphis Grizzlies"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "06:00",
+          "matchup": "SAC@MIA",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "MIA",
+      "team_name": "Miami Heat"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "GSW@MIL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "MIL",
+      "team_name": "Milwaukee Bucks"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_in_report",
+      "reports": [],
+      "team_abbreviation": "MIN",
+      "team_name": "Minnesota Timberwolves"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "SAS@NOP",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "NOP",
+      "team_name": "New Orleans Pelicans"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_in_report",
+      "reports": [],
+      "team_abbreviation": "NYK",
+      "team_name": "New York Knicks"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "07:00",
+          "matchup": "OKC@ATL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "OKC",
+      "team_name": "Oklahoma City Thunder"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "07:00",
+          "matchup": "ORL@ATL",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "ORL",
+      "team_name": "Orlando Magic"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_in_report",
+      "reports": [],
+      "team_abbreviation": "PHI",
+      "team_name": "Philadelphia 76ers"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "04:00",
+          "matchup": "PHX@MEM",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "PHX",
+      "team_name": "Phoenix Suns"
+    },
+    {
+      "player_count": 7,
+      "report_status": "submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-19",
+          "game_time_et": "06:00",
+          "matchup": "POR@CHA",
+          "player_count": 7,
+          "report_status": "submitted"
+        }
+      ],
+      "team_abbreviation": "POR",
+      "team_name": "Portland Trail Blazers"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "06:00",
+          "matchup": "SAC@MIA",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "SAC",
+      "team_name": "Sacramento Kings"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "SAS@NOP",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "SAS",
+      "team_name": "San Antonio Spurs"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "03:30",
+          "matchup": "HOU@TOR",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "TOR",
+      "team_name": "Toronto Raptors"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": null,
+          "matchup": "UTA@CLE",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "UTA",
+      "team_name": "Utah Jazz"
+    },
+    {
+      "player_count": 0,
+      "report_status": "not_yet_submitted",
+      "reports": [
+        {
+          "game_date": "2026-12-20",
+          "game_time_et": "03:00",
+          "matchup": "WAS@BKN",
+          "player_count": 0,
+          "report_status": "not_yet_submitted"
+        }
+      ],
+      "team_abbreviation": "WAS",
+      "team_name": "Washington Wizards"
+    }
+  ]
+}
