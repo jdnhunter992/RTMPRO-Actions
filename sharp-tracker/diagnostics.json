@@ -1,0 +1,15 @@
+{
+  "generated_at": "2026-12-19T11:03:32Z",
+  "issues": [
+    "unmatched: sport=cfb event_id=1026697 away=South Dakota home=South Dakota St.",
+    "unmatched: sport=cfb event_id=1026459 away=Stephen F. Austin home=Montana St.",
+    "unmatched: sport=cfb event_id=1013928 away=Delaware home=Miami",
+    "unmatched: sport=ncaab event_id=1065509 away=Kansas City home=Ohio State",
+    "unmatched: sport=ncaab event_id=1033828 away=McNeese home=Northwestern St.",
+    "unmatched: sport=ncaab event_id=1033916 away=Nicholls St. home=Incarnate Word",
+    "unmatched: sport=ncaab event_id=1033802 away=Stephen F. Austin home=UT Rio Grande Valley",
+    "unmatched: sport=ncaab event_id=1033968 away=Sam Houston home=Utah",
+    "unmatched: sport=ncaab event_id=1068277 away=CS Bakersfield home=Loyola Marymount",
+    "unmatched: sport=ncaab event_id=1081301 away=CSU Bakersfield home=Loyola Marymount"
+  ]
+}
