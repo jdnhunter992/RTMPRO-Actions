@@ -238,18 +238,26 @@ def request_bytes(url, accept=None, timeout=90, attempts=4, request_headers=None
 
 
 def fetch_release_rows(kind, season, required=True):
-    if kind not in RELEASE_CACHE:
-        RELEASE_CACHE[kind] = json.loads(request_bytes(RELEASE_API + urllib.parse.quote(RELEASES[kind], safe=''), 'application/vnd.github+json', timeout=30).decode('utf-8'))
-    release = RELEASE_CACHE[kind]
-    assets = [asset for asset in release.get('assets', []) if str(asset.get('name', '')).lower().endswith(('.csv', '.csv.gz')) and str(season) in str(asset.get('name', ''))]
-    preference = ('player_box', 'player-box', 'player_boxscores') if kind == 'player' else ('team_box', 'team-box', 'team_boxscores')
-    assets.sort(key=lambda asset: (any(word in asset.get('name', '').lower() for word in preference), asset.get('name', '').lower().endswith('.csv.gz'), asset.get('name', '')), reverse=True)
-    if not assets:
-        message=f'No {season} NCAAB {kind}-box CSV asset in SportsDataverse release {RELEASES[kind]}'
-        if required: raise RuntimeError(message)
-        print(f'WARN {message}; publishing this season as empty until the release is available',flush=True)
-        return []
-    asset = assets[0]
+    # These source-published CSVs are the same assets selected by discovery.
+    # Fetch their current bytes, not a local copy or pinned old release version.
+    if kind in RELEASES and season in (2026, 2027):
+        name = f'{kind}_box_{season}.csv'
+        asset = {'name': name, 'browser_download_url': (
+            'https://github.com/sportsdataverse/sportsdataverse-data/releases/download/'
+            f'{RELEASES[kind]}/{name}')}
+    else:
+        if kind not in RELEASE_CACHE:
+            RELEASE_CACHE[kind] = json.loads(request_bytes(RELEASE_API + urllib.parse.quote(RELEASES[kind], safe=''), 'application/vnd.github+json', timeout=30).decode('utf-8'))
+        release = RELEASE_CACHE[kind]
+        assets = [asset for asset in release.get('assets', []) if str(asset.get('name', '')).lower().endswith(('.csv', '.csv.gz')) and str(season) in str(asset.get('name', ''))]
+        preference = ('player_box', 'player-box', 'player_boxscores') if kind == 'player' else ('team_box', 'team-box', 'team_boxscores')
+        assets.sort(key=lambda asset: (any(word in asset.get('name', '').lower() for word in preference), asset.get('name', '').lower().endswith('.csv.gz'), asset.get('name', '')), reverse=True)
+        if not assets:
+            message=f'No {season} NCAAB {kind}-box CSV asset in SportsDataverse release {RELEASES[kind]}'
+            if required: raise RuntimeError(message)
+            print(f'WARN {message}; publishing this season as empty until the release is available',flush=True)
+            return []
+        asset = assets[0]
     payload = request_bytes(asset['browser_download_url'], 'application/octet-stream', timeout=180)
     if asset['name'].lower().endswith('.gz'):
         payload = gzip.decompress(payload)
