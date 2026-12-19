@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from cbb_opening_evaluation import verify_receipt
+from cbb_publisher_incident import CANCELLED_BUILD, REASON, is_cancelled_gap
 from cbb_state import StateStore, key_material
 
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
@@ -73,9 +74,9 @@ def gh_json(repo, endpoint):
 
 def verified_publisher_gap(repo, publisher):
     # A missing/expired artifact or even a failed run is not enough.
-    if (publisher.get("status"), publisher.get("conclusion"), publisher.get("run_attempt")) != (
-        "completed", "failure", 1
-    ):
+    conclusion = publisher.get("conclusion")
+    if (publisher.get("status") != "completed" or publisher.get("run_attempt") != 1
+        or conclusion not in {"failure", "cancelled"}):
         return None
     run_id = publisher["id"]
     payload = gh_json(repo, f"runs/{run_id}/jobs?filter=all&per_page=100")
@@ -83,7 +84,7 @@ def verified_publisher_gap(repo, publisher):
     if payload["total_count"] != 1 or len(jobs) != 1:
         return None
     job = jobs[0]
-    if job.get("name") != "publish" or job.get("conclusion") != "failure":
+    if job.get("name") != "publish" or job.get("conclusion") != conclusion:
         return None
     names = {
         step["name"]: step["conclusion"]
@@ -91,7 +92,28 @@ def verified_publisher_gap(repo, publisher):
     }
     seq = publisher["run_number"]
     identity = (seq, run_id, job["id"])
-    if (names.get("Restore propline-game-odds-data Git snapshot") == "failure"
+    if conclusion == "cancelled":
+        if not (
+            identity in CANCELLED_BUILD
+            and publisher.get("path") == f".github/workflows/{PUBLISHER_WORKFLOW}"
+            and publisher.get("head_branch") == "main"
+            and job.get("run_id") == run_id
+            and job.get("run_attempt") == 1
+            and names.get("Restore propline-game-odds-data Git snapshot") == "success"
+            and names.get("Build and validate a complete replacement") == "cancelled"
+            and all(names.get(step) == "skipped" for step in (
+                "Detect newly observed upcoming main markets",
+                "Validate the opening state before archival",
+                "Preserve the exact opening state for delayed analysis",
+                "Publish validated odds to dedicated Git branch",
+                "Send the just-published CBB opening snapshot to the model",
+                "Dispatch opening-market alerts after successful publication",
+                "Dispatch new NBA markets to model analysis",
+            ))
+        ):
+            return None
+        reason = REASON
+    elif (names.get("Restore propline-game-odds-data Git snapshot") == "failure"
         and all(names.get(step) == "skipped" for step in (
             "Build and validate a complete replacement",
             "Detect newly observed upcoming main markets",
@@ -212,9 +234,13 @@ def process_receipt(item, root, board, snapshot):
         str(snapshot), str(state_path), str(identities),
     ], timeout=300, env=env)
 
+    gaps = item.get("gap_before", [])
+    # The first saved capture after this outage can contain long-open quotes.
+    paper = (any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS)
+             or any(is_cancelled_gap(gap) for gap in gaps))
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"],
-               CBB_PRE_CAPTURE_GAPS=json.dumps(item.get("gap_before", [])),
-               CBB_INCIDENT_PAPER="1" if any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS) else "0")
+               CBB_PRE_CAPTURE_GAPS=json.dumps(gaps),
+               CBB_INCIDENT_PAPER="1" if paper else "0")
     subprocess.run(
         [
             sys.executable, "scripts/evaluate_cbb_openings.py",

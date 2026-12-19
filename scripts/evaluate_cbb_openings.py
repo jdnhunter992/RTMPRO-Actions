@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from alert_ledger import Ledger
 from cbb_alert_format import format_alert
 from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
+from cbb_publisher_incident import is_cancelled_gap
 from cbb_state import StateStore, key_material
 from cbb_snapshot_provenance import verify_source
 from notify_opening_markets import send_slack
@@ -223,6 +224,7 @@ def process(
         if [gap["sequence"] for gap in pre_capture_gaps] != expected_gaps or any(
             not (
                 gap.get("reason") == "snapshot_restore_failed_before_capture"
+                or (paper_recovery and is_cancelled_gap(gap))
                 or (gap.get("reason"), gap["sequence"], gap.get("run_id"), gap.get("job_id"))
                    == ("capture_unpublished_2408", 2408, 50417280630, 155558429034)
             )
