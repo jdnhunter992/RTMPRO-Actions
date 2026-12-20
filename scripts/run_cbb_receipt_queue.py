@@ -295,19 +295,20 @@ def main():
             repo, args.publisher_run, args.receipt_id, args.state,
             token, root / "artifacts",
         )
-        current = queue[-1]
-        current_state = Path(current["state_path"])
+        # Recovery may end on an older archive; anchor fresh model inputs to
+        # the dispatched receipt rather than the end of the replay chunk.
         snapshot = root / "team-stats.json"
         current_identities = root / "current-matches.json"
         board = root / "board"
         prepared = run([
             sys.executable, "scripts/prepare_cbb_snapshot.py",
             "--repo", repo,
-            "--publisher-run", current["publisher_run"],
-            "--state", str(current_state),
+            "--publisher-run", args.publisher_run,
+            "--state", str(args.state.resolve()),
             "--snapshot", str(snapshot),
             "--identities", str(current_identities),
-        ], timeout=7200, check=False)
+        ], timeout=7200, check=False,
+            env=dict(os.environ, CBB_RECEIPT_ID=args.receipt_id))
         for line in prepared.stdout.splitlines():
             if line.startswith("::warning::CBB fixture coverage: "):
                 print(line, flush=True)
