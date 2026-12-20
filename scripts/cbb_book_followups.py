@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from alert_ledger import game_key
 from cbb_opening_evaluation import fixture_index
-from cbb_poll import canonical, stamp
+from cbb_poll import canonical, stamp, unavailable
 
 BOOKS = {"fliff", "novig", "kalshi", "courtside", "polymarket", "polymarket_us"}
 
@@ -24,6 +24,29 @@ def register_accepted(root, accepted):
     path.write_text(json.dumps(watches, separators=(",", ":")))
 
 
+def confirms_opening(event, totals, book, kind, side, quote):
+    """Require the advertised terms in the same already-fetched receipt."""
+    if unavailable(event):
+        return False
+    if kind == "total":
+        offers = totals.get((event["id"], book), [])
+        name = side
+    else:
+        offers = [
+            m.get("outcomes", [])
+            for b in event["bookmakers"]
+            if canonical(b["key"]) == book and not unavailable(b)
+            for m in b["markets"]
+            if m["key"] == "spreads" and not unavailable(m)
+        ]
+        name = event[f"{side}_team"]
+    if len(offers) != 1 or len(offers[0]) != 2:
+        return False
+    picks = [o for o in offers[0] if o["name"] == name]
+    return (len(picks) == 1 and picks[0].get("point") == quote["line"]
+            and picks[0].get("price") == quote["price"])
+
+
 def followups(root, state, ledger, send, *, games, aliases, events):
     path = root / "followups.json"
     counts = Counter(followup_attempted=0, followup_accepted=0,
@@ -35,19 +58,24 @@ def followups(root, state, ledger, send, *, games, aliases, events):
     # Use the full board so two plausible canonical fixtures stay ambiguous.
     matches = fixture_index(games, aliases, events)
     provider_events = {event["id"]: event for event in events}
+    data = state["cbb_receipt"]["data"]  # Already validated by the analyzer.
+    new_rows = [state["markets"][aid] for aid in data["new_ids"]]
+    totals = {}
+    for eid, book, outcomes in data["totals"]:
+        totals.setdefault((eid, canonical(book)), []).append(outcomes)
     for key, watch in list(watches.items()):
         a, g = watch["alert"], watch["game"]
         if stamp(g["tipoff"]) <= now or not watch.get("accepted_at"):
             del watches[key]
             continue
         accepted_at = stamp(watch["accepted_at"])
-        for row in state["markets"].values():
+        for row in new_rows:
             book = canonical(row.get("bookmaker", ""))
             eid = row.get("event_id")
             if (book not in BOOKS or row.get("sport") != "ncaab"
                 or matches.get(eid) != a["game_id"]
                 or row.get("market") != a["market"] or row.get("period") != "full_game"
-                or row.get("status") == "baseline" or not row.get("first_observed_at")
+                or row.get("status") == "baseline" or row.get("first_observed_at") != state["updated_at"]
                 or not accepted_at < stamp(row["first_observed_at"]) < stamp(g["tipoff"])):
                 continue
             event = provider_events[eid]
@@ -73,6 +101,9 @@ def followups(root, state, ledger, send, *, games, aliases, events):
             quote = (row.get("quote") or {}).get(side, {})
             if quote.get("line") != a["line"] or quote.get("price") is None:
                 continue
+            if not confirms_opening(event, totals, book, a["market"], side, quote):
+                counts["followup_quote_unconfirmed"] += 1
+                continue
             normalized = "polymarket" if book == "polymarket_us" else book
             primary_book = canonical(a["book"])
             if normalized == ("polymarket" if primary_book == "polymarket_us" else primary_book):
@@ -88,7 +119,7 @@ def followups(root, state, ledger, send, *, games, aliases, events):
                      else f"{a.get('team', a['side'])} {a['line']:+g}")
             counts["followup_attempted"] += 1
             try:
-                ok = send(title, f"{label} ({quote['price']:+}) {row.get('bookmaker_title') or book}\nPreviously alerted market is now open.")
+                ok = send(title, f"{label} ({quote['price']:+}) {row.get('bookmaker_title') or book}\nOpening observed for the previously alerted line. This is not a new model pick.")
             except Exception:
                 # Ambiguous delivery retains the claim to prevent duplicates.
                 counts["followup_unknown"] += 1
