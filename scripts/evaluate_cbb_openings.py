@@ -2,6 +2,8 @@
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import time
@@ -172,6 +174,48 @@ def read(file):
     return json.loads(Path(file).read_text())
 
 
+def record_clock_regression_2645(root, state, receipt_id, data, previous, source, paper):
+    """Preserve one immutable late-numbered receipt as unavailable, not PASS."""
+    if receipt_id != "c568b30ab77611a429429a0ae0b2089d8edd4b4cbac1e33194dd987b1045ba41":
+        return False
+    if (not paper or data["poll"]["sequence"] != 2645 or not previous
+        or previous["sequence"] != 2644
+        or previous["id"] != "f80265bbc89ca4710948eaf367f653106133350b14a9074a41f74ad622455d7c"):
+        raise ValueError("Unexpected provenance for clock-regression receipt")
+    from cbb_poll import stamp
+    path = root / "sides.sqlite"
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        prior = db.execute(
+            "SELECT seq,at,captured FROM s_batch ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+    if (not prior or prior[0] != 2644
+        or prior[1] != stamp("2026-12-20T15:54:12.297587+00:00").timestamp()
+        or prior[2] != stamp("2026-12-20T15:54:11.799622+00:00").timestamp()
+        or stamp(data["poll"]["observed_at"]).timestamp() >= prior[1]
+        or stamp(data["poll"]["captured_at"]).timestamp() >= prior[2]):
+        raise ValueError("Clock-regression evidence does not match the side checkpoint")
+    audit = {
+        "sequence": 2645,
+        "receipt_id": receipt_id,
+        "prior_receipt_id": previous["id"],
+        "reason": "provider_capture_precedes_prior_published_sequence",
+        "prior_clocks": {"observed": prior[1], "captured": prior[2]},
+        "clocks": {k: data["poll"][k] for k in ("observed_at", "captured_at")},
+        "publisher_run": 50646321781,
+        "publisher_artifact": 17373838631,
+        "disposition": "unavailable_not_evaluated",
+        "openings": [state["markets"][aid] for aid in data["new_ids"]],
+    }
+    (root / "clock-regression-2645.json").write_text(
+        json.dumps(audit, separators=(",", ":"), allow_nan=False), encoding="utf-8"
+    )
+    (root / "receipt.json").write_text(json.dumps({
+        "sequence": 2645, "id": receipt_id, "pending": [], "analysis": [],
+        "model_source": source, "pushover_validated": previous.get("pushover_validated", False)
+    }, separators=(",", ":")), encoding="utf-8")
+    return True
+
+
 def process(
     boards,
     state,
@@ -237,6 +281,13 @@ def process(
                 "Missing an earlier CBB receipt; refusing to skip unprocessed opening markets"
             )
         verify_source(source, previous, root, side_board["generated_at"])
+        if record_clock_regression_2645(
+            root, state, receipt_id, data, previous, source, paper_recovery
+        ):
+            store.save()
+            counts.update(paper_recovery=1, clock_regression_unscored=len(data["new_ids"]))
+            print(json.dumps({"policy": POLICY, "sequence": 2645, "counts": dict(counts)}, sort_keys=True))
+            return counts
         model = OpeningModel(root, boards=boards, timely=True, aliases=aliases)
         release = read(boards / "released.json")
         try:

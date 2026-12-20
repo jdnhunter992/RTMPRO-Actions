@@ -15,7 +15,7 @@ from cbb_state import StateStore, key_material
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
 # Already published during the 2382 incident: evaluate for records, never notify.
-INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403), (2409, 2410), (2547, 2554))
+INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403), (2409, 2410), (2547, 2554), (2645, 2668))
 
 
 def run(args, *, check=True, timeout=120, env=None):
@@ -193,6 +193,22 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
             "receipt_id": receipt_id,
             "state_path": str(Path(current_state).resolve()),
         }]
+    # This incident has real saved receipts, not skippable publisher gaps.
+    # Resume at most MAX_BACKFILL historical receipts per natural invocation.
+    clock_incident = 2644 <= prior <= 2668 and current_sequence > 2645
+    if clock_incident and current_sequence - prior - 1 > MAX_BACKFILL:
+        limit = prior + MAX_BACKFILL + 1
+        archived, gaps = find_missing_receipts(
+            repo, publisher_run, prior + 1, limit, artifact_root
+        )
+        if gaps or sorted(archived) != list(range(prior + 1, limit)):
+            raise RuntimeError("Clock incident recovery requires the exact saved receipts")
+        for sequence, item in archived.items():
+            if receipt_info(item["state_path"], item["receipt_id"])[2] != sequence:
+                raise RuntimeError("Clock incident archive sequence mismatch")
+            item["clock_recovery"] = True
+        print(f"::notice::Processing verified no-send clock recovery chunk {prior + 1}–{limit - 1}.")
+        return [archived[sequence] for sequence in range(prior + 1, limit)]
     count = current_sequence - prior - 1
     gap_allowance = sum(prior < seq < current_sequence for seq, _, _ in CANCELLED_BUILD)
     if count > MAX_BACKFILL + gap_allowance:
@@ -219,6 +235,8 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
         if receipt_info(item["state_path"], item["receipt_id"])[2] != sequence:
             raise RuntimeError("Recovered CBB receipt sequence mismatch")
         item["gap_before"] = gap_before
+        if clock_incident and sequence < current_sequence:
+            item["clock_recovery"] = True
         queue.append(item)
         gap_before = []
     print(
@@ -239,7 +257,8 @@ def process_receipt(item, root, board, snapshot):
 
     gaps = item.get("gap_before", [])
     # The first saved capture after this outage can contain long-open quotes.
-    paper = (any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS)
+    paper = (item.get("clock_recovery") is True
+             or any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS)
              or any(is_cancelled_gap(gap) for gap in gaps))
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"],
                CBB_PRE_CAPTURE_GAPS=json.dumps(gaps),
