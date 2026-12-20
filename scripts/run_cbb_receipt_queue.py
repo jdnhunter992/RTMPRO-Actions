@@ -15,7 +15,7 @@ from cbb_state import StateStore, key_material
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
 MAX_BACKFILL = 20
 # Already published during the 2382 incident: evaluate for records, never notify.
-INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403), (2409, 2410))
+INCIDENT_PAPER_WINDOWS = ((2383, 2392), (2397, 2403), (2409, 2410), (2547, 2554))
 
 
 def run(args, *, check=True, timeout=120, env=None):
@@ -194,13 +194,16 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
             "state_path": str(Path(current_state).resolve()),
         }]
     count = current_sequence - prior - 1
-    if count > MAX_BACKFILL:
+    gap_allowance = sum(prior < seq < current_sequence for seq, _, _ in CANCELLED_BUILD)
+    if count > MAX_BACKFILL + gap_allowance:
         raise RuntimeError(
-            f"CBB backlog is {count} receipts, above the safe per-run limit of {MAX_BACKFILL}"
+            f"CBB backlog is {count} slots, beyond the bounded receipt and verified-gap limit"
         )
     missing, gaps = find_missing_receipts(
         repo, publisher_run, prior + 1, current_sequence, artifact_root
     )
+    if len(missing) > MAX_BACKFILL:
+        raise RuntimeError(f"CBB backlog has more than {MAX_BACKFILL} actual receipts")
     missing[current_sequence] = {
         "publisher_run": str(publisher_run),
         "receipt_id": receipt_id,
