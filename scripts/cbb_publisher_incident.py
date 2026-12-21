@@ -14,6 +14,9 @@ CANCELLED_BUILD = {
     (2546, 50553080058, 155990341319),
 }
 REASON = "publisher_cancelled_before_capture"
+RESTORE_FAILURE = "snapshot_restore_failed_before_capture"
+BUILD_FAILURE = "build_failed_before_capture"
+PRE_CAPTURE_FAILURES = frozenset((RESTORE_FAILURE, BUILD_FAILURE))
 
 
 def is_cancelled_gap(gap):

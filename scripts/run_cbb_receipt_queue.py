@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 
 from cbb_opening_evaluation import verify_receipt
-from cbb_publisher_incident import CANCELLED_BUILD, REASON, is_cancelled_gap
+from cbb_publisher_incident import (
+    BUILD_FAILURE, CANCELLED_BUILD, REASON, RESTORE_FAILURE, is_cancelled_gap,
+)
 from cbb_state import StateStore, key_material
 
 PUBLISHER_WORKFLOW = "propline-game-odds-publish.yml"
@@ -120,7 +122,7 @@ def verified_publisher_gap(repo, publisher):
             "Publish validated odds to dedicated Git branch",
             "Preserve the exact opening state for delayed analysis",
         ))):
-        reason = "snapshot_restore_failed_before_capture"
+        reason = RESTORE_FAILURE
     elif (names.get("Restore propline-game-odds-data Git snapshot") == "success"
         and names.get("Prepare isolated output with the current odds history") == "success"
         and names.get("Build and validate a complete replacement") == "failure"
@@ -136,7 +138,7 @@ def verified_publisher_gap(repo, publisher):
         # The failed build precedes market detection and every state/archive
         # publication step. With no artifact, this sequence had no captured
         # opening board to replay.
-        reason = "build_failed_before_capture"
+        reason = BUILD_FAILURE
     elif (identity == (2408, 50417280630, 155558429034)
         and names.get("Build and validate a complete replacement") == "success"
         and names.get("Detect newly observed upcoming main markets") == "success"
@@ -239,6 +241,16 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
     missing, gaps = find_missing_receipts(
         repo, publisher_run, prior + 1, stop_before, artifact_root
     )
+    # Gaps are saved with the next real receipt. A whole chunk of verified
+    # gaps cannot advance the cursor on its own, so find a real successor.
+    while not missing and stop_before < current_sequence:
+        next_stop = min(current_sequence, stop_before + MAX_BACKFILL)
+        missing, more_gaps = find_missing_receipts(
+            repo, publisher_run, stop_before, next_stop, artifact_root
+        )
+        gaps.update(more_gaps)
+        stop_before = next_stop
+    chunked = stop_before < current_sequence
     if len(missing) > MAX_BACKFILL:
         raise RuntimeError(f"CBB backlog has more than {MAX_BACKFILL} actual receipts")
     include_current = not chunked
