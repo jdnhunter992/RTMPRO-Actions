@@ -29,3 +29,12 @@ jobs:
           KEY_ID: ${{ secrets.CBB_NOVIG_KEY_ID }}
           PRIVATE_KEY: ${{ secrets.CBB_NOVIG_PRIVATE_KEY }}
         run: python scripts/check_cbb_access.py NOVIG
+      - name: Check public catalog and count watches without delivery
+        env:
+          KEY_ID: ${{ secrets.CBB_NOVIG_KEY_ID }}
+          PRIVATE_KEY: ${{ secrets.CBB_NOVIG_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          CBB_STATE_KEY: ${{ secrets.CBB_STATE_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: python scripts/cbb_book_check.py

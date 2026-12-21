@@ -30,14 +30,21 @@ class NoRedirect(HTTPRedirectHandler):
 
 def signed_read(venue, params, key_id, key):
     host, path = ENDPOINTS[venue]
+    return api(venue, path, params, key_id, key)
+
+
+def api(venue, path, params, key_id, key, payload=None):
+    host = ENDPOINTS[venue][0]
+    method = "GET" if payload is None else "POST"
+    body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
     query = urlencode(sorted(params.items()), quote_via=quote)
     ts = str(time.time_ns() // 1_000_000)
     if venue == "NOVIG":
-        msg = "\n".join(["NOVIG-V3", ts, "GET", path, query, hashlib.sha256(b"").hexdigest()])
+        msg = "\n".join(["NOVIG-V3", ts, method, path, query, hashlib.sha256(body).hexdigest()])
         headers = {"Novig-Key-Id": key_id, "Novig-Timestamp": ts}
         signature = "Novig-Signature"
     else:
-        msg = ts + "GET" + path
+        msg = ts + method + path
         headers = {"KALSHI-ACCESS-KEY": key_id, "KALSHI-ACCESS-TIMESTAMP": ts}
         signature = "KALSHI-ACCESS-SIGNATURE"
     if isinstance(key, ed25519.Ed25519PrivateKey):
@@ -50,7 +57,10 @@ def signed_read(venue, params, key_id, key):
     else:
         raise ValueError("Unsupported key")
     headers[signature] = base64.b64encode(sig).decode()
-    req = Request(host + path + "?" + query, headers=headers, method="GET")
+    if body:
+        headers["Content-Type"] = "application/json"
+    req = Request(host + path + ("?" + query if query else ""), headers=headers,
+                  method=method, data=body or None)
     with build_opener(NoRedirect()).open(req, timeout=10) as response:
         return json.load(response)
 
