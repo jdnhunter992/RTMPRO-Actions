@@ -5,7 +5,8 @@ from datetime import UTC, datetime
 import json
 import re
 import subprocess
-import time
+import os
+from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 from cbb_preflight import access
@@ -159,6 +160,8 @@ def scan(item, counts):
     candidates = []
     limit = D(str(cap(item["alert"]["price"])))
     for venue in ("novig","kalshi"):
+        if os.getenv("CBB_SKIP_"+venue.upper())=="true" or counts[venue+"_restricted"]:
+            continue
         try:
             _, get = access(venue)
             contracts = matches(item,venue,get)
@@ -173,6 +176,10 @@ def scan(item, counts):
                 if result:
                     candidates.append((c,result))
                     break
+        except HTTPError as exc:
+            if exc.code in (401,403,451):
+                counts[venue+"_restricted"] += 1
+            print(f"::warning::{venue} depth unavailable (HTTP {exc.code})")
         except Exception as exc:
             print(f"::warning::{venue} book scan incomplete ({type(exc).__name__})")
     return sorted(candidates,key=lambda x:(-x[0].line,x[1].cost_with_fees/x[1].payout))
