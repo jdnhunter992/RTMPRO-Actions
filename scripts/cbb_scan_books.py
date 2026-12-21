@@ -16,7 +16,7 @@ from evaluate_cbb_openings import pushover
 
 
 def authorized():
-    # The workflow supplies 'paper' until a separately approved deployment.
+    # The repository switch must be enabled on a first attempt from main.
     return (os.getenv("CBB_MODE") == "live" and os.getenv("CBB_ARMED") == "true"
             and os.getenv("GITHUB_REF") == "refs/heads/main"
             and os.getenv("GITHUB_RUN_ATTEMPT") == "1"
@@ -57,7 +57,10 @@ def process(store, submit=False):
     receipt = json.loads((root/"receipt.json").read_text())
     counts = Counter(watches=len(watches))
     active = submit and authorized() and receipt["id"] == os.environ["CBB_RECEIPT_ID"]
-    early = os.getenv("CBB_PHASE") == "early"
+    if os.getenv("CBB_PHASE") == "current":
+        print("::notice::CBB order submission " + ("enabled" if active else "disabled"))
+        if os.getenv("CBB_MODE") == "live" and not active:
+            raise RuntimeError("Live receipt not authorized or not current")
     phase = os.getenv("CBB_PHASE")
     notify = phase in ("early","current") and os.getenv("CBB_MODE") == "paper"
     ledger = Ledger() if active or notify else None

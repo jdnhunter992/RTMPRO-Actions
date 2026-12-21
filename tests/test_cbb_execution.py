@@ -169,3 +169,14 @@ class Execution(TestCase):
                     self.assertEqual(json.loads((root/"order-1.json").read_text())["status"],"filled")
                     send.assert_called_once()
                     self.assertIn("Full fill confirmed",send.call_args.args[0])
+
+    def test_live_switch(self):
+        env = dict(CBB_MODE="live", CBB_ARMED="true", GITHUB_REF="refs/heads/main",
+                   GITHUB_RUN_ATTEMPT="1", CBB_RECEIPT_ID="current")
+        with patch.dict(os.environ, env, clear=True):
+            self.assertTrue(authorized())
+            for key, bad in [("CBB_ARMED",""), ("CBB_ARMED","false"), ("CBB_MODE","paper"),
+                             ("GITHUB_RUN_ATTEMPT","2"), ("GITHUB_REF","refs/heads/test"),
+                             ("CBB_RECEIPT_ID","")]:
+                with patch.dict(os.environ, {key:bad}):
+                    self.assertFalse(authorized())

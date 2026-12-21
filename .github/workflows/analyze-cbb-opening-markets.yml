@@ -21,8 +21,9 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     env:
-      CBB_MODE: paper
-      CBB_ARMED: ${{ vars.CBB_ARMED }}
+      # Missing or disabled repository switch keeps monitoring in paper mode.
+      CBB_MODE: ${{ vars.CBB_ARMED == 'true' && github.run_attempt == '1' && 'live' || 'paper' }}
+      CBB_ARMED: ${{ vars.CBB_ARMED == 'true' && 'true' || 'false' }}
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
@@ -95,7 +96,7 @@ jobs:
             --state snapshot/opening-market-alerts/v1/state.json
       - name: Validate current CBB watches against exchange order books
         timeout-minutes: 3
-        continue-on-error: true
+        continue-on-error: ${{ env.CBB_MODE != 'live' }}
         env:
           CBB_RECEIPT_ID: ${{ inputs.receipt_id }}
           GH_TOKEN: ${{ github.token }}
