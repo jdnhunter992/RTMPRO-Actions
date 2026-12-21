@@ -72,7 +72,7 @@ def cbb_summary_messages(analysis, receipt_id, sequence, delivery, queue=()):
     header = (
         f"*CBB opening analysis complete* · poll {sequence} · receipt `{receipt_id[:12]}`\n"
         f"New markets received: {len(analysis)} · spread signals: {len(queue)} · watching: {delivery.get('watching', 0)} · "
-        f"Exchange Pushover accepted: {delivery.get('sent', 0)}"
+        f"Watch starts sent: {delivery.get('start_sent', 0)} · Quote alerts sent: {delivery.get('sent', 0)}"
     )
     blocks = []
     for row in analysis:

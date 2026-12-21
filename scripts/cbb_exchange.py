@@ -1,7 +1,9 @@
 """Read-only exchange monitoring on each verified PropLine snapshot."""
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
+import hashlib
+import uuid
 from urllib.error import HTTPError
 
 from cbb_opening_evaluation import fixture_index
@@ -84,6 +86,44 @@ def register(root, queue):
     return path, watches
 
 
+def notify_start(item, tip, ledger, send, counts):
+    if item.get("start_notified"):
+        return
+    a, g = item["alert"], item["game"]
+    gid = a["game_id"]
+    key = hashlib.sha256(f"cbb:watch-start:{gid}".encode()).hexdigest()
+    owner = str(uuid.uuid4())
+    entry = {"owner": owner, "expires_at": (tip + timedelta(days=7)).isoformat()}
+    if not ledger.change(key, entry=entry):
+        item["start_notified"] = True
+        return
+    minimum = a["line"] - 1.5
+    if a["rule"] == "dog":
+        minimum = max(.5, minimum)
+    limit = cap(a["price"])
+    odds = round(-100 * limit / (1-limit) if limit >= .5 else 100 * (1-limit) / limit)
+    body = (f"{g['away']} vs {g['home']} | {a['rule']}\n"
+            f"Signal {a['team']} {a['line']:+g} ({a['price']:+d}) at {a['book']}\n"
+            f"Novig & Kalshi every ~10 min | {minimum:+g} or better, "
+            f"{odds:+d} or better after estimated fees.\n"
+            "Quote window 36h to 15 min before tip. No order placed.")
+    try:
+        ok = send(f"CBB monitoring started | {a['team']}", body)
+    except HTTPError as exc:
+        ok = False if 400 <= exc.code < 500 and exc.code != 408 else None
+    except Exception:
+        ok = None
+    if ok is False:
+        ledger.release((key, owner))
+        counts["start_rejected"] += 1
+        print("::warning::Pushover rejected the watch start.")
+    else:
+        item["start_notified"] = True
+        counts["start_sent" if ok else "start_unknown"] += 1
+        if not ok:
+            print("::warning::Watch start delivery unconfirmed.")
+
+
 def monitor(root, data, queue, games, aliases, ledger, send, *, clock=None):
     clock = clock or (lambda: datetime.now(UTC))
     path, watches = register(root, queue)
@@ -105,7 +145,10 @@ def monitor(root, data, queue, games, aliases, ledger, send, *, clock=None):
             del watches[gid]
             counts["expired"] += 1
             continue
-        if len(events[gid]) != 1 or not fresh(poll["observed_at"], now):
+        if not fresh(poll["observed_at"], now):
+            continue
+        notify_start(item, tip, ledger, send, counts)
+        if len(events[gid]) != 1:
             continue
         event = events[gid][0]
         tip = min(tip, stamp(event["commence_time"]))
@@ -132,7 +175,7 @@ def monitor(root, data, queue, games, aliases, ledger, send, *, clock=None):
             ledger.release(claim)
             continue
         try:
-            ok = send(f"CBB watch | {g['away']} vs {g['home']}", text)
+            ok = send(f"CBB quote matched | {g['away']} vs {g['home']}", text)
         except HTTPError as exc:
             ok = False if 400 <= exc.code < 500 and exc.code != 408 else None
         except Exception:

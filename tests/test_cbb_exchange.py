@@ -70,7 +70,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.poll()["sent"], 0)
         self.ledger.claim_opening.return_value = None
         self.assertEqual(self.poll(self.item)["duplicate"], 1)
-        self.send.assert_called_once()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("monitoring started", self.send.call_args_list[0].args[0])
+        self.assertIn("quote matched", self.send.call_args_list[1].args[0])
 
     def test_dog_and_age(self):
         self.a.update(rule="dog", line=1.5, category="underdog_spread")
@@ -85,6 +87,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_expiry_and_rejection(self):
         self.data["exchange"] = [["x", "novig", "away", 2.5, -110, self.t]]
+        self.item["start_notified"] = True
         self.send.return_value = False
         self.assertEqual(self.poll(self.item)["delivery_error"], 1)
         self.ledger.release.assert_called_once()
@@ -93,6 +96,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_timeout_keeps_claim_and_definite_rejection_retries(self):
         self.data["exchange"] = [["x", "novig", "away", 4, -105, self.t]]
+        self.item["start_notified"] = True
         self.send.side_effect = [TimeoutError(), False, True]
         self.assertEqual(self.poll(self.item)["delivery_unknown"], 1)
         self.ledger.release.assert_not_called()
@@ -102,6 +106,16 @@ class ExchangeTest(unittest.TestCase):
         body = self.send.call_args.args[1]
         self.assertIn("A +4 (-105)", body)
         self.assertIn("No order placed", body)
+
+    def test_start_and_match_same_poll(self):
+        self.data["exchange"] = [["x", "novig", "away", 4, -105, self.t]]
+        counts = self.poll(self.item)
+        self.assertEqual((counts["start_sent"], counts["sent"]), (1, 1))
+        first, second = self.send.call_args_list
+        self.assertIn("monitoring started", first.args[0])
+        self.assertIn("-115", first.args[1])
+        self.assertIn("quote matched", second.args[0])
+        self.assertIn("No order placed", second.args[1])
 
     def test_total_disabled(self):
         model = Mock()
