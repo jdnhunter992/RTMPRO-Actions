@@ -8,7 +8,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from cbb_depth import K, depth, size, eligible, matches
 from cbb_exchange import cap
-from cbb_funding import fund, clear_history, retry_allowed
+from cbb_funding import fund
+from cbb_depth import scan
+from collections import Counter
 from cbb_preflight import access
 from cbb_sizing import RISK_USD
 from alert_ledger import game_key
@@ -125,17 +127,12 @@ def history(record, call):
     return "unknown"
 
 
-def execute(item,c,ledger,save,ready,refresh=prepare, *, retry=None):
+def execute(item,c,ledger,save,ready,refresh=prepare):
     """save writes private audit state. ready checks activation and receipt freshness."""
     a = item["alert"]
     if not ready() or not eligible(item,c):
         return "wait"
     key = hashlib.sha256(f'cbb-execution-v1:{int(a["game_id"])}'.encode()).hexdigest()
-    if retry is not None:
-        if not retry_allowed(retry,c) or int(retry["game_id"]) != int(a["game_id"]):
-            return "locked"
-        # Keep the original cross-venue game lock intact, even on a zero fill.
-        key = hashlib.sha256(("one-retry:"+key).encode()).hexdigest()
     ref = str(uuid.uuid4())
     entry = dict(owner=ref,expires_at=(c.tip+timedelta(days=90)).isoformat())
     if not ledger.change(key,entry=entry,legacy=(game_key(a["game_id"],"spread"),)):
@@ -143,30 +140,43 @@ def execute(item,c,ledger,save,ready,refresh=prepare, *, retry=None):
     claim = (key,ref)
     record = dict(game_id=a["game_id"],client=ref,venue=c.venue,market=c.market,
                   outcome=c.outcome,line=str(c.line),time=datetime.now(UTC).isoformat())
-    if retry is not None:
-        record["previous"] = retry
     def intent(body):
         record.setdefault("transfers",[]).append(body)
         save(dict(record,status="funding"))
     try:
-        save(dict(record,status="reserved"))
-        refreshed = refresh(item,c)
-        if refreshed and c.venue == "kalshi":
-            call, initial = refreshed
-            if retry is not None and not clear_history(call,c):
-                print("::warning::SMU retry held by history check")
-                return "locked"
-            cash = fund(call,c,initial,lambda: ready() and eligible(item,c),intent)
-            refreshed = refresh(item,c) if cash is not None and ready() else None
-            if refreshed and refreshed[1].cost_with_fees > cash:
-                refreshed = None
-        if not refreshed or not ready() or not eligible(item,c):
+        # The game lock spans venue changes. Only submit if the prepared
+        # contract still wins a fresh comparison after wallet preparation.
+        for attempt in range(3):
+            if not ready() or not eligible(item,c):
+                break
+            record.update(venue=c.venue,market=c.market,outcome=c.outcome,line=str(c.line))
+            save(dict(record,status="reserved"))
+            refreshed = refresh(item,c)
+            cash = RISK_USD
+            if refreshed and c.venue == "kalshi":
+                call, initial = refreshed
+                cash = fund(call,c,initial,lambda: ready() and eligible(item,c),intent)
+            if not ready():
+                break
+            offers = scan(item,Counter())
+            if not offers:
+                break
+            winner,p = offers[0]
+            if winner != c:
+                c = winner
+                continue
+            if not refreshed or cash is None or p.cost_with_fees > cash:
+                break
+            if not ready() or not eligible(item,c):
+                break
+            call = refreshed[0]
+            route,body = payload(c,p,ref)
+            record.update(quantity=str(p.quantity),max_cost=str(p.cost_with_fees),limit=str(p.quote.price))
+            break
+        if "quantity" not in record:
             save(dict(record,status="wait"))
             ledger.release(claim)
             return "wait"
-        call,p = refreshed
-        route,body = payload(c,p,ref)
-        record.update(quantity=str(p.quantity),max_cost=str(p.cost_with_fees),limit=str(p.quote.price))
     except Exception as exc:
         if record.get("transfers"):
             save(dict(record,status="funding_unknown",failure=type(exc).__name__))
@@ -193,6 +203,6 @@ def execute(item,c,ledger,save,ready,refresh=prepare, *, retry=None):
         if checked == "filled" or response is None:
             status = checked
     save(dict(record,status=status))
-    if status == "empty" and retry is None:
+    if status == "empty":
         ledger.release(claim)
     return status

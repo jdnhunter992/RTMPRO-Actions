@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from decimal import Decimal as D
 from datetime import UTC, datetime
 import json
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import re
 import subprocess
 import os
@@ -55,7 +58,7 @@ def matches(item, venue, get):
         data = get(N+"/events", dict(league="NCAAB", status="OPEN_PREGAME",
                                     startsAfter=t-900001, startsBefore=t+900001, limit=500))
         if data.get("next"):
-            return []
+            raise ValueError("Incomplete catalog")
         rows = [(e, e["description"].split(" @ ")) for e in data["items"]
                 if e["league"] == "NCAAB" and e["status"] == "OPEN_PREGAME"
                 and abs(e["startsTs"]-t) <= 900000]
@@ -66,21 +69,23 @@ def matches(item, venue, get):
         data = get(K+"/events", dict(series_ticker=SERIES, status="open", limit=200,
                                      with_nested_markets="true"))
         if data.get("cursor"):
-            return []
+            raise ValueError("Incomplete catalog")
         day = tip.astimezone(ZoneInfo("America/New_York")).strftime("%y%b%d").upper()
         rows = [(e, e["title"].removesuffix(": Spread").split(" vs ")) for e in data["events"]
                 if e["series_ticker"] == SERIES and e["event_ticker"].startswith(SERIES+"-"+day)
                 and e["title"].endswith(": Spread")]
     ids = teams({s for _, pair in rows for s in pair})
     found = [(e, pair, i) for e, pair in rows if (i := participants(item, pair, ids)) is not None]
-    if len(found) != 1:
+    if len(found)>1:
+        raise ValueError("Ambiguous event")
+    if not found:
         return []
     e, pair, i = found[0]
     if venue == "novig":
         tip = min(tip,datetime.fromtimestamp(e["startsTs"]/1000,UTC))
         data = get(N+"/markets",dict(event=e["eventId"], marketType="SPREAD", eventStatus="OPEN_PREGAME"))
         if data.get("next"):
-            return []
+            raise ValueError("Incomplete catalog")
         contracts = []
         for m in data["items"]:
             if (m["eventId"] != e["eventId"] or m["marketType"] != "SPREAD" or m["status"] != "OPEN"
@@ -159,51 +164,63 @@ def eligible(item, c):
             and abs(c.line-D(str(fair)))<=10 and 900 <= (c.tip-datetime.now(UTC)).total_seconds() <= 129600)
 
 
-def scan(item, counts, only_market=None):
-    candidates = []
+def rank(offer):
+    c, p = offer
+    return -c.line, p.cost_with_fees / p.payout
+
+
+def venue_best(item, venue, limit):
+    """Read best lines first. Still compare all contracts tied on points."""
+    counts = Counter()
+    _, get = access(venue)
+    contracts = matches(item,venue,get)
+    if contracts:
+        counts[venue+"_fixtures"] += 1
+    best = None
+    started = None
+    for c in sorted(contracts,key=lambda c:c.line,reverse=True):
+        if best and c.line < best[0].line:
+            break
+        if not eligible(item,c):
+            continue
+        if started is None:
+            started = time.monotonic()
+        levels = depth(c,get)
+        counts[venue+"_books"] += 1
+        plan = size(c,levels,limit)
+        if plan and (not best or rank((c,plan)) < rank(best)):
+            best = (c,plan)
+    return best, counts, started
+
+
+def scan(item, counts):
+    """A failed lookup is not evidence that the other book has the best spread."""
     limit = D(str(cap(item["alert"]["price"])))
-    for venue in ("novig","kalshi"):
-        if only_market and venue != "kalshi":
-            continue
-        if os.getenv("CBB_SKIP_"+venue.upper())=="true" or counts[venue+"_restricted"]:
-            continue
-        try:
-            _, get = access(venue)
-            contracts = matches(item,venue,get)
-            if only_market and not any(c.market == only_market for c in contracts):
-                print("::notice::Retry contract unavailable or fixture not verified")
-            if contracts:
-                counts[venue+"_fixtures"] += 1
-            for c in sorted(contracts,key=lambda c:c.line,reverse=True):
-                if only_market and c.market != only_market:
-                    continue
-                if not eligible(item,c):
-                    if only_market:
-                        print("::notice::Retry ineligible. Feed conflict", [venue,-1] in item.get("blocked_sides",[]))
-                    continue
-                try:
-                    levels = depth(c,get)
-                except ValueError:
-                    if venue != "kalshi":
-                        raise
-                    print("::warning::Invalid Kalshi depth. Skipping this strike only.")
-                    continue
-                counts[venue+"_books"] += 1
-                result = size(c,levels,limit)
-                if only_market and not result:
-                    if levels:
-                        price,qty = levels[0]
-                        print("::notice::Retry top ask",price,"whole depth",qty,
-                              "fee-inclusive cap",limit.quantize(D(".000001")))
-                    else:
-                        print("::notice::Retry no offers")
-                if result:
-                    candidates.append((c,result))
-                    break
-        except HTTPError as exc:
-            if exc.code in (401,403,451):
-                counts[venue+"_restricted"] += 1
-            print(f"::warning::{venue} depth unavailable (HTTP {exc.code})")
-        except Exception as exc:
-            print(f"::warning::{venue} book scan incomplete ({type(exc).__name__})")
-    return sorted(candidates,key=lambda x:(-x[0].line,x[1].cost_with_fees/x[1].payout))
+    results = []
+    complete = True
+    starts = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = {}
+        for venue in ("novig","kalshi"):
+            if os.getenv("CBB_SKIP_"+venue.upper())=="true" or counts[venue+"_restricted"]:
+                complete = False
+                continue
+            pending[venue] = pool.submit(venue_best,item,venue,limit)
+        for venue, future in pending.items():
+            try:
+                best, stats, started = future.result()
+                counts.update(stats)
+                if started is not None:
+                    starts.append(started)
+                if best:
+                    results.append(best)
+            except Exception as exc:
+                complete = False
+                if isinstance(exc,HTTPError) and exc.code in (401,403,451):
+                    counts[venue+"_restricted"] += 1
+                print(f"::warning::{venue} comparison incomplete ({type(exc).__name__})")
+    if not complete or (starts and time.monotonic()-min(starts)>4):
+        counts["comparison_deferred"] += 1
+        return []
+    counts["both_checked"] += 1
+    return sorted(results,key=rank)

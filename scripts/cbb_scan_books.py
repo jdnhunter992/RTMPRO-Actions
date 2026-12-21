@@ -10,7 +10,6 @@ from cbb_depth import scan, depth, K, SERIES, Contract
 from cbb_preflight import access
 from decimal import Decimal as D
 from cbb_execution import execute
-from cbb_funding import retry_allowed
 from cbb_state import StateStore, key_material
 from cbb_poll import stamp
 from evaluate_cbb_openings import pushover
@@ -73,13 +72,10 @@ def process(store, submit=False):
                     and 0 <= (datetime.now(UTC)-stamp(item["checked_at"])).total_seconds() <= 300)
         journal = root/("order-"+str(int(gid))+".json")
         old = json.loads(journal.read_text()) if journal.exists() else {}
-        target = None
-        if (old.get("status") == "unknown" and old.get("venue") == "kalshi"
-                and old.get("time") == "2026-12-21T21:43:33.298802+00:00"):
-            target = old["market"]
-        results = scan(item,counts,only_market=target) if target else scan(item,counts)
-        if target:
-            print("::notice::SMU exact strike qualified",bool(results),"current",ready())
+        if old and (old["status"] not in ("empty","wait") or old["sequence"] >= receipt["sequence"]):
+            counts["held"] += 1
+            continue
+        results = scan(item,counts)
         if not results:
             continue
         if notify and item.get("start_notified"):
@@ -88,23 +84,11 @@ def process(store, submit=False):
             counts["paper_ready"] += 1
             continue
         c,_ = results[0]
-        retry = None
-        if journal.exists():
-            prior = json.loads(journal.read_text())
-            candidate = next((x for x,_ in results if retry_allowed(prior,x)),None)
-            if candidate is not None and prior["sequence"] < receipt["sequence"]:
-                c = candidate
-                retry = prior
-            elif prior["status"] not in ("empty","wait") or prior["sequence"] >= receipt["sequence"]:
-                counts["held"] += 1
-                continue
         def save(record):
             record["sequence"] = receipt["sequence"]
             journal.write_text(json.dumps(record))
             store.save()
-        status = execute(item,c,ledger,save,ready,retry=retry)
-        if retry is not None:
-            print("::notice::SMU single retry",status)
+        status = execute(item,c,ledger,save,ready)
         if status == "funding_unknown":
             if not pushover("CBB | Check Kalshi transfer",f"{item['alert']['team']} · No order sent. Game locked."):
                 raise RuntimeError("Pushover failure")
@@ -113,12 +97,10 @@ def process(store, submit=False):
             r = json.loads(journal.read_text())
             label = {"filled":"Full fill confirmed","unknown":"Order uncertain — check account",
                      "empty":"No fill — still watching"}[status]
-            if retry and status == "empty":
-                label = "No fill — retry complete"
-            text = (f"{c.venue.title()} | {item['alert']['team']} {c.line:+f}\n"
+            text = (f"{r['venue'].title()} | {item['alert']['team']} {D(r['line']):+f}\n"
                     f"Requested {r['quantity']} contracts at limit {r['limit']}. "
                     f"Estimated maximum cost ${r['max_cost']}.\nReference {r['client']}")
-            if c.venue == "kalshi" and status != "filled":
+            if r["venue"] == "kalshi" and status != "filled":
                 if status == "unknown":
                     text += "\nGame locked on both exchanges pending verification."
                 if "http_status" in r:
@@ -146,7 +128,7 @@ def audit_orders(store):
         when = stamp(r["time"])
         if (datetime.now(UTC)-when).days > 7:
             continue
-        print("::notice::Checking", when.isoformat(), "SMU -4.5", "SMU" in r["market"] and D(r["line"]) == D("-4.5"), "exchange ID recorded", bool(r.get("order_id")))
+        print("::notice::Checking", when.isoformat(), "exchange ID recorded", bool(r.get("order_id")))
         try:
             args = dict(ticker=r["market"], subaccount=0, limit=100)
             orders = read(K+"/portfolio/orders",args)

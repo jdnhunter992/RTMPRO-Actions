@@ -43,13 +43,19 @@ class Execution(TestCase):
         self.save = Mock()
 
     def submit(self,c):
-        with patch("cbb_execution.fund",return_value=D(10)):
+        plan=size(c,[(D(".49"),D(5000))],D(".534"))
+        with patch("cbb_execution.fund",return_value=D(10)), patch("cbb_execution.scan",return_value=[(c,plan)]):
             return execute(self.item,c,self.ledger,self.save,lambda:True,
                            lambda item,c:(self.call,size(c,[(D(".49"),D(5000))],D(".534"))))
 
     def test_repeated_across_venues_on_timeout(self):
-        with ThreadPoolExecutor(8) as pool:
-            results = list(pool.map(self.submit,[self.k,self.n]*40))
+        plan=size(self.k,[(D(".49"),D(5000))],D(".534"))
+        def concurrent_submit(c):
+            return execute(self.item,c,self.ledger,self.save,lambda:True,
+                           lambda item,c:(self.call,plan))
+        with patch("cbb_execution.fund",return_value=D(10)), \
+             patch("cbb_execution.scan",return_value=[(self.k,plan)]), ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(concurrent_submit,[self.k,self.n]*40))
         self.assertEqual(results.count("locked"),79)
         self.assertEqual(results.count("unknown"),1)
         self.assertEqual(sum("payload" in c.kwargs for c in self.call.call_args_list),1)
@@ -165,6 +171,7 @@ class Execution(TestCase):
                          GITHUB_RUN_ATTEMPT="1",CBB_RECEIPT_ID="checked",CBB_PHASE="current")
                 with patch.dict(os.environ,env), patch.object(runner,"Ledger",return_value=ledger), \
                      patch.object(runner,"scan",return_value=[(contract,None)]), \
+                     patch("cbb_execution.scan",return_value=[(contract,size(contract,[(D(".49"),D(5000))],D(".534")))]), \
                      patch("cbb_execution.matches",return_value=[contract]), \
                      patch("cbb_execution.access",return_value=("sub",exchange)), \
                      patch.object(runner,"pushover",return_value=True) as send:
@@ -276,48 +283,6 @@ class Funding(TestCase):
             self.run_fund()
         self.assertEqual(self.moves,[23424])
 
-    def test_retry_scope(self):
-        from cbb_funding import retry_allowed,clear_history
-        c=self.contract
-        old=dict(status="unknown",time="2026-12-21T21:43:33.298802+00:00",
-                 venue=c.venue,market=c.market,outcome="yes",line="-4.5")
-        self.assertTrue(retry_allowed(old,c))
-        for change in [dict(status="filled"),dict(time="later"),dict(order_id="id"),dict(line="-5.5")]:
-            self.assertFalse(retry_allowed(dict(old,**change),c))
-        for orders,fills in [([],[]),([1],[]),([],[1])]:
-            call=Mock(side_effect=[dict(orders=orders),dict(fills=fills)])
-            self.assertEqual(clear_history(call,c),not (orders or fills))
-
-    def test_single_retry_and_refresh(self):
-        from cbb_depth import Contract
-        c=Contract("kalshi",self.contract.market,"yes","no",D("-4.5"),D(".07"),D(1),
-                   datetime.now(UTC)+timedelta(hours=2))
-        old=dict(status="unknown",time="2026-12-21T21:43:33.298802+00:00",game_id=1,
-                 venue=c.venue,market=c.market,outcome="yes",line="-4.5")
-        item=dict(alert=dict(game_id=1,market="spread",rule="F_AND",team="A",line=-4,price=-110),
-                  game=dict(game_id=1,home="A",away="B",home_spread=-6))
-        ledger=Atomic()
-        posts=[]
-        def call(path,params=None,payload=None):
-            if path.endswith("/portfolio/orders"):
-                return dict(orders=[])
-            if path.endswith("/fills"):
-                return dict(fills=[])
-            if path.endswith("/events/orders"):
-                posts.append(payload)
-                return dict(order_id="oid",client_order_id=payload["client_order_id"],
-                            fill_count=payload["count"],remaining_count="0")
-            return self.call(path,payload)
-        plan=size(c,[(D(".49"),D(5000))],D(".534"))
-        refresh=Mock(return_value=(call,plan))
-        def run():
-            return execute(item,c,ledger,lambda r: self.journal.extend(r.get("transfers",[])),lambda:True,refresh,retry=old)
-        self.assertEqual(run(),"filled")
-        self.assertEqual(run(),"locked")
-        self.assertEqual(len(posts),1)
-        self.assertEqual(refresh.call_count,2)
-        self.assertEqual(len(self.moves),1)
-
 class DisplayedLiquidity(TestCase):
     def test_round_down_only(self):
         c=Contract("kalshi","ticker","yes","no",D("-4.5"),D(".07"),D(1),
@@ -329,3 +294,80 @@ class DisplayedLiquidity(TestCase):
         self.assertEqual(size(c,book("19.00"),D(".534")).quantity,19)
         with self.assertRaises(ValueError):
             book("19.001")
+
+
+class BestSpread(TestCase):
+    def setUp(self):
+        self.item = dict(alert=dict(game_id=42,market="spread",rule="F_AND",team="SMU",line=-3,price=-110),
+                         game=dict(game_id=42,home="SMU",away="OKLA",home_spread=-5))
+        self.tip = datetime.now(UTC)+timedelta(hours=2)
+
+    def offer(self,v,line,price,qty=5000):
+        k=v=="kalshi"
+        c=Contract(v,v+str(line),"yes" if k else "out","no" if k else "other",
+                   D(str(line)),D(".07" if k else ".03"),D(1),self.tip)
+        return c, [(D(price),D(qty))]
+
+    def compare(self,*rows,error=False):
+        from cbb_depth import scan
+        from collections import Counter
+        def contracts(item,venue,call):
+            if error and venue=="novig":
+                raise TimeoutError
+            return [c for c,_ in rows if c.venue==venue]
+        with patch("cbb_depth.access",return_value=("id",None)) as access, \
+             patch("cbb_depth.matches",side_effect=contracts), \
+             patch("cbb_depth.depth",side_effect=lambda c,call:dict(rows)[c]):
+            result=scan(self.item,Counter())
+            self.assertEqual(sorted(x.args[0] for x in access.call_args_list),["kalshi","novig"])
+            return result
+
+    def test_points_before_payout_both_directions(self):
+        for a,b in [("kalshi","novig"),("novig","kalshi"),("kalshi","kalshi")]:
+            better=self.offer(a,-2.5,".51")
+            worse=self.offer(b,-4.5,".47")
+            self.assertEqual(self.compare(worse,better)[0][0],better[0])
+
+    def test_fee_tie_and_dog(self):
+        self.item["alert"].update(line=3,rule="dog")
+        self.item["game"]["home_spread"]=5
+        k=self.offer("kalshi",3.5,".49")
+        n=self.offer("novig",3.5,".495")
+        self.assertEqual(self.compare(k,n)[0][0],n[0])
+        self.assertEqual(self.compare(k,n,self.offer("kalshi",4.5,".51"))[0][0].line,D("4.5"))
+
+    def test_price_depth_and_failed_lookup(self):
+        fallback=self.offer("novig",-4.5,".49")
+        for better in [self.offer("kalshi",-2.5,".53"),self.offer("kalshi",-2.5,".49",1)]:
+            self.assertEqual(self.compare(fallback,better)[0][0],fallback[0])
+        self.assertEqual(self.compare(self.offer("kalshi",-4.5,".49"),error=True),[])
+
+    def test_reprice_switch_after_zero_fill(self):
+        worse=self.offer("kalshi",-4.5,".49")
+        better=self.offer("novig",-2.5,".51")
+        before=self.compare(worse)
+        after=self.compare(worse,better)
+        ledger=Atomic()
+        save=Mock()
+        posts=[]
+        oid=str(uuid.uuid4())
+        def kalshi(path,payload):
+            posts.append(payload)
+            return dict(order_id="id",client_order_id=payload["client_order_id"],remaining_count="0",fill_count="0")
+        def novig(path,payload=None):
+            if payload:
+                posts.append(payload)
+                return dict(orderId=oid,clientId=payload["clientId"])
+            return dict(posts[-1],orderId=oid,marketId=better[0].market,status="FILLED",remaining=0)
+        def refresh(item,c):
+            return (kalshi,before[0][1]) if c.venue=="kalshi" else (novig,after[0][1])
+        def run():
+            return execute(self.item,worse[0],ledger,save,lambda:True,refresh)
+        with patch("cbb_execution.fund",return_value=D(10)), \
+             patch("cbb_execution.scan",side_effect=[before,after,after]):
+            self.assertEqual(run(),"empty")
+            self.assertEqual(run(),"filled")
+            self.assertEqual(run(),"locked")
+        self.assertEqual(len(posts),2)
+        self.assertEqual(save.call_args.args[0]["venue"],"novig")
+        self.assertEqual(save.call_args.args[0]["line"],"-2.5")

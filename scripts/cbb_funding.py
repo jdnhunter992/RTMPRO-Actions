@@ -66,21 +66,3 @@ def fund(call, contract, plan, ready, journal):
         if available >= target:
             return available
     return None
-
-
-def retry_allowed(prior,c):
-    # Single previously audited attempt. Never relax other game locks.
-    return (prior.get("time") == "2026-12-21T21:43:33.298802+00:00"
-            and prior["status"] == "unknown" and not prior.get("order_id")
-            and prior["venue"] == c.venue == "kalshi"
-            and prior["market"] == c.market == "KXNCAAMBSPREAD-26DEC22OKLASMU-SMU5"
-            and prior["outcome"] == c.outcome == "yes"
-            and D(prior["line"]) == c.line == D("-4.5"))
-
-
-def clear_history(call,c):
-    event = c.market.rsplit("-",1)[0]
-    orders = call(K+"/portfolio/orders",dict(event_ticker=event,subaccount=0,limit=100))
-    fills = call(K+"/portfolio/fills",dict(ticker=c.market,subaccount=0,limit=100))
-    return (orders["orders"] == [] and fills["fills"] == []
-            and not orders.get("cursor") and not fills.get("cursor"))
