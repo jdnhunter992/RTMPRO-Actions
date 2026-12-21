@@ -73,7 +73,7 @@ class ReceiptQueueChunkTests(unittest.TestCase):
     @patch.object(queue, "gh_json")
     def test_verified_build_failure_before_detection_is_gap(self, gh):
         steps = [
-            ("Restore propline-game-odds Git snapshot", "success"),
+            ("Restore propline-game-odds-data Git snapshot", "success"),
             ("Prepare isolated output with the current odds history", "success"),
             ("Build and validate a complete replacement", "failure"),
             ("Detect newly observed upcoming main markets", "skipped"),

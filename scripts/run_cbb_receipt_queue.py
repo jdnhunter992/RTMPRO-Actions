@@ -121,7 +121,7 @@ def verified_publisher_gap(repo, publisher):
             "Preserve the exact opening state for delayed analysis",
         ))):
         reason = "snapshot_restore_failed_before_capture"
-    elif (names.get("Restore propline-game-odds Git snapshot") == "success"
+    elif (names.get("Restore propline-game-odds-data Git snapshot") == "success"
         and names.get("Prepare isolated output with the current odds history") == "success"
         and names.get("Build and validate a complete replacement") == "failure"
         and all(names.get(step) == "skipped" for step in (
