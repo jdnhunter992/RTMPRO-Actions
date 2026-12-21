@@ -70,6 +70,38 @@ class ReceiptQueueChunkTests(unittest.TestCase):
         self.assertTrue(all(item["paper_recovery"] for item in result[:-1]))
         self.assertNotIn("paper_recovery", result[-1])
 
+    @patch.object(queue, "gh_json")
+    def test_verified_build_failure_before_detection_is_gap(self, gh):
+        steps = [
+            ("Restore propline-game-odds Git snapshot", "success"),
+            ("Prepare isolated output with the current odds history", "success"),
+            ("Build and validate a complete replacement", "failure"),
+            ("Detect newly observed upcoming main markets", "skipped"),
+            ("Validate the opening state before archival", "skipped"),
+            ("Preserve the exact opening state for delayed analysis", "skipped"),
+            ("Publish validated odds to dedicated Git branch", "skipped"),
+            ("Send the just-published CBB opening snapshot to the model", "skipped"),
+            ("Dispatch opening-market alerts after successful publication", "skipped"),
+            ("Dispatch new NBA markets to model analysis", "skipped"),
+        ]
+        gh.side_effect = [
+            {"total_count": 1, "jobs": [{
+                "name": "publish", "conclusion": "failure", "id": 123,
+                "run_id": 456, "run_attempt": 1,
+                "steps": [{"name": name, "conclusion": result}
+                          for name, result in steps],
+            }]},
+            {"total_count": 0, "artifacts": []},
+        ]
+        publisher = {
+            "id": 456, "run_number": 2690, "run_attempt": 1,
+            "status": "completed", "conclusion": "failure",
+        }
+
+        result = queue.verified_publisher_gap("owner/repo", publisher)
+
+        self.assertEqual("build_failed_before_capture", result["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

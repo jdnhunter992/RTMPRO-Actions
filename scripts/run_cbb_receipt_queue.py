@@ -121,6 +121,22 @@ def verified_publisher_gap(repo, publisher):
             "Preserve the exact opening state for delayed analysis",
         ))):
         reason = "snapshot_restore_failed_before_capture"
+    elif (names.get("Restore propline-game-odds Git snapshot") == "success"
+        and names.get("Prepare isolated output with the current odds history") == "success"
+        and names.get("Build and validate a complete replacement") == "failure"
+        and all(names.get(step) == "skipped" for step in (
+            "Detect newly observed upcoming main markets",
+            "Validate the opening state before archival",
+            "Preserve the exact opening state for delayed analysis",
+            "Publish validated odds to dedicated Git branch",
+            "Send the just-published CBB opening snapshot to the model",
+            "Dispatch opening-market alerts after successful publication",
+            "Dispatch new NBA markets to model analysis",
+        ))):
+        # The failed build precedes market detection and every state/archive
+        # publication step. With no artifact, this sequence had no captured
+        # opening board to replay.
+        reason = "build_failed_before_capture"
     elif (identity == (2408, 50417280630, 155558429034)
         and names.get("Build and validate a complete replacement") == "success"
         and names.get("Detect newly observed upcoming main markets") == "success"
