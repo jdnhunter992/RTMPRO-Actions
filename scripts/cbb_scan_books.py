@@ -98,16 +98,63 @@ def process(store, submit=False):
             text = (f"{c.venue.title()} | {item['alert']['team']} {c.line:+f}\n"
                     f"Requested {r['quantity']} contracts at limit {r['limit']}. "
                     f"Estimated maximum cost ${r['max_cost']}.\nReference {r['client']}")
+            if c.venue == "kalshi" and status != "filled":
+                if status == "unknown":
+                    text += "\nGame locked on both exchanges pending verification."
+                if "http_status" in r:
+                    text += f"\nHTTP {r['http_status']}"
+                text += " " + r.get("reason", "zero fills")
             if not pushover("CBB | "+label,text):
                 raise RuntimeError("Pushover failure")
     print("::notice::CBB depth scan",dict(counts))
+
+
+def audit_orders(store):
+    """Manual read-access workflow only. No state changes or order submission."""
+    kid, read = access("kalshi")
+    try:
+        key = next(k for k in read(K+"/api_keys")["api_keys"] if k["api_key_id"] == kid)
+        print("::notice::Kalshi trade permission", bool({"write","write::trade"}.intersection(key["scopes"])),
+              "primary permitted", key.get("subaccount") in (None,0))
+    except Exception as exc:
+        print("::warning::Key scope check unavailable", type(exc).__name__)
+    root = store.restore()
+    rows = [json.loads(p.read_text()) for p in root.glob("order-*.json")]
+    pending = [r for r in rows if r["venue"] == "kalshi" and r["status"] == "unknown"]
+    print("::notice::Kalshi unresolved journals", len(pending))
+    for r in pending:
+        when = stamp(r["time"])
+        if (datetime.now(UTC)-when).days > 7:
+            continue
+        print("::notice::Checking", when.isoformat(), "SMU -4.5", "SMU" in r["market"] and D(r["line"]) == D("-4.5"), "exchange ID recorded", bool(r.get("order_id")))
+        try:
+            args = dict(ticker=r["market"], subaccount=0, limit=100)
+            orders = read(K+"/portfolio/orders",args)
+            fills = read(K+"/portfolio/fills",args)
+            matches = [o for o in orders["orders"] if o["client_order_id"] == r["client"]]
+            print("::notice::Matching orders",len(matches),"executed",sum(o["status"]=="executed" for o in matches),
+                  "canceled",sum(o["status"]=="canceled" for o in matches),
+                  "ticker fills",len(fills["fills"]),"more pages",bool(orders.get("cursor") or fills.get("cursor")))
+        except Exception as exc:
+            print("::warning::History check unavailable",type(exc).__name__,getattr(exc,"code",None))
+        try:
+            market = read(K+"/markets/"+r["market"])["market"]
+            balance = read(K+"/portfolio/balance",dict(subaccount=0,exchange_index=market.get("exchange_index",0)))
+            print("::notice::Primary covers planned cost now",D(balance["balance"])/100 >= D(r["max_cost"]),
+                  "fractional request",D(r["quantity"])%1!=0,"fractional enabled",market.get("fractional_trading_enabled") is True)
+        except Exception as exc:
+            print("::warning::Coverage check unavailable",type(exc).__name__,getattr(exc,"code",None))
 
 
 def main():
     with tempfile.TemporaryDirectory() as work:
         store = StateStore(work,os.environ["GITHUB_REPOSITORY"],os.environ["GH_TOKEN"],key_material())
         if os.getenv("CBB_CONTROL") == "yes":
+            if os.getenv("CBB_MODE") != "live":
+                with tempfile.TemporaryDirectory() as directory:
+                    audit_orders(StateStore(directory,os.environ["GITHUB_REPOSITORY"],os.environ["GH_TOKEN"],key_material()))
             kalshi_control()
+            return process(store,submit=False)
         process(store,submit=authorized() and os.getenv("CBB_PHASE") == "current")
 
 

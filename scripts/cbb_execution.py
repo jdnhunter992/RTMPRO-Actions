@@ -1,5 +1,7 @@
 """FOK transport. All ambiguous submissions retain the game lock across venues."""
 import hashlib
+import json
+from urllib.error import HTTPError
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -78,6 +80,50 @@ def prepare(item,c):
     return call,p
 
 
+def rejection(exc, record):
+    """Never log exchange bodies or treat an arbitrary conflict as zero."""
+    record["http_status"] = exc.code
+    try:
+        data = json.loads(exc.read(16384))
+        code = data.get("error", {}).get("code")
+        if code in ("fill_or_kill_insufficient_resting_volume", "insufficient_balance",
+                    "insufficient_shard_balance", "invalid_order", "market_not_found",
+                    "duplicate_client_order_id", "market_closed", "invalid_price"):
+            record["reason"] = code
+        if (exc.code == 409 and code == "fill_or_kill_insufficient_resting_volume"
+                and set(data) == {"error"} and not data["error"].get("order_id")):
+            return "empty"
+    except Exception:
+        pass
+    return "unknown"
+
+
+def history(record, call):
+    """Read only. Missing history, partial fills and inconsistent IDs stay locked."""
+    try:
+        page = call(K+"/portfolio/orders", {"ticker":record["market"], "subaccount":0,"limit":100})
+        rows = [r for r in page["orders"] if r["client_order_id"] == record["client"]]
+        if page.get("cursor") or len(rows) != 1:
+            return "unknown"
+        row = rows[0]
+        qty = D(record["quantity"])
+        if (not row["order_id"] or row["ticker"] != record["market"]
+                or row["outcome_side"] != record["outcome"]
+                or D(row["initial_count_fp"]) != qty
+                or D(row["remaining_count_fp"]) != 0
+                or row.get("subaccount",0) != 0
+                or (record.get("order_id") and record["order_id"] != row["order_id"])):
+            return "unknown"
+        record["order_id"] = row["order_id"]
+        if row["status"] == "executed" and D(row["fill_count_fp"]) == qty:
+            return "filled"
+        if row["status"] == "canceled" and D(row["fill_count_fp"]) == 0:
+            return "empty"
+    except Exception:
+        pass
+    return "unknown"
+
+
 def execute(item,c,ledger,save,ready,refresh=prepare):
     """save writes private audit state. ready checks activation and receipt freshness."""
     a = item["alert"]
@@ -107,12 +153,21 @@ def execute(item,c,ledger,save,ready,refresh=prepare):
     # The lock and encrypted intent are durable before crossing the network.
     # Never release in a finally clause, even on HTTP errors or failed notifications.
     status = "unknown"
+    response = None
     try:
         response = call(route, payload=body)
         record["order_id"] = response.get("order_id") or response.get("orderId")
         status = confirm(c,p,ref,response,call)
-    except Exception:
-        pass
+    except HTTPError as exc:
+        if c.venue == "kalshi":
+            status = rejection(exc, record)
+    except Exception as exc:
+        record["failure"] = type(exc).__name__
+    if c.venue == "kalshi" and status == "unknown":
+        record.setdefault("reason", "unconfirmed_response")
+        checked = history(record, call)
+        if checked == "filled" or response is None:
+            status = checked
     save(dict(record,status=status))
     if status == "empty":
         ledger.release(claim)

@@ -51,7 +51,7 @@ class Execution(TestCase):
             results = list(pool.map(self.submit,[self.k,self.n]*40))
         self.assertEqual(results.count("locked"),79)
         self.assertEqual(results.count("unknown"),1)
-        self.call.assert_called_once()
+        self.assertEqual(sum("payload" in c.kwargs for c in self.call.call_args_list),1)
 
     def test_confirmed_zero_then_full(self):
         def reply(path,payload):
@@ -180,3 +180,37 @@ class Execution(TestCase):
                              ("CBB_RECEIPT_ID","")]:
                 with patch.dict(os.environ, {key:bad}):
                     self.assertFalse(authorized())
+
+    def test_rejections(self):
+        import io, json
+        from urllib.error import HTTPError
+        for status, code, expected in [
+            (409,"duplicate_client_order_id","unknown"),
+            (503,"fill_or_kill_insufficient_resting_volume","unknown"),
+            (400,"insufficient_balance","unknown"),
+            (409,"fill_or_kill_insufficient_resting_volume","empty")]:
+            self.setUp()
+            body=json.dumps(dict(error=dict(code=code))).encode()
+            self.call.side_effect=[HTTPError("url",status,"",{},io.BytesIO(body)),dict(orders=[])]
+            self.assertEqual(self.submit(self.k),expected)
+            self.assertEqual(bool(self.ledger.held),expected=="unknown")
+            self.assertEqual(self.save.call_args.args[0]["reason"],code)
+            self.assertEqual(sum("payload" in c.kwargs for c in self.call.call_args_list),1)
+
+    def test_history_after_lost_reply(self):
+        for state, count, expected in [("executed","full","filled"),("canceled","0","empty"),
+                                       ("canceled","1","unknown"),("resting","0","unknown")]:
+            self.setUp()
+            def exchange(path,params=None,payload=None):
+                if payload:
+                    self.body=payload
+                    raise TimeoutError
+                self.assertEqual(params["subaccount"],0)
+                qty=self.body["count"]
+                return dict(orders=[dict(order_id="id",ticker="ticker",outcome_side="no",
+                    client_order_id=self.body["client_order_id"],status=state,initial_count_fp=qty,
+                    remaining_count_fp="0",fill_count_fp=qty if count=="full" else count)])
+            self.call.side_effect=exchange
+            self.assertEqual(self.submit(self.k),expected)
+            self.assertEqual(bool(self.ledger.held),expected!="empty")
+            self.assertEqual(self.call.call_count,2)
