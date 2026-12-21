@@ -91,6 +91,18 @@ class ExchangeTest(unittest.TestCase):
         self.now += timedelta(minutes=166)
         self.assertEqual(self.poll()["expired"], 1)
 
+    def test_timeout_keeps_claim_and_definite_rejection_retries(self):
+        self.data["exchange"] = [["x", "novig", "away", 4, -105, self.t]]
+        self.send.side_effect = [TimeoutError(), False, True]
+        self.assertEqual(self.poll(self.item)["delivery_unknown"], 1)
+        self.ledger.release.assert_not_called()
+        self.assertEqual(self.poll(self.item)["delivery_error"], 1)
+        self.ledger.release.assert_called_once()
+        self.assertEqual(self.poll()["sent"], 1)
+        body = self.send.call_args.args[1]
+        self.assertIn("A +4 (-105)", body)
+        self.assertIn("No order placed", body)
+
     def test_total_disabled(self):
         model = Mock()
         model.totals.board = {"games":{"1":self.g}}

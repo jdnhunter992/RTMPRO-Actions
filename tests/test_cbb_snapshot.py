@@ -10,7 +10,7 @@ import prepare_cbb_snapshot as snapshot
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 17, 12, tzinfo=UTC)
+        self.now = datetime.now(UTC)
         self.manifest = {"cbbModel": {
             "schemaVersion": 1, "modelVersion": snapshot.VERSION, "status": "ready",
             "generatedAt": self.now.isoformat(), "games": {"123": {}},
@@ -42,7 +42,7 @@ class SnapshotTests(unittest.TestCase):
                 refresh.assert_called_once_with("owner/repo", "42")
             self.assertEqual(json.loads(path.read_text()), state)
 
-    def test_unmatched_after_refresh_fails(self):
+    def test_unmatched_after_refresh_warns(self):
         state = {"cbb_receipt": {"data": {"new_ids": ["a"]}}}
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "state.json"
@@ -50,5 +50,6 @@ class SnapshotTests(unittest.TestCase):
             with patch.object(snapshot, "fetch", return_value=self.manifest), \
                  patch.object(snapshot, "resolve", return_value={"matches": {}}), \
                  patch.object(snapshot, "refresh"):
-                with self.assertRaises(ValueError):
+                with patch("builtins.print") as log:
                     snapshot.prepare("owner/repo", "42", path, path, path)
+                    self.assertIn("::warning::CBB fixture coverage", log.call_args.args[0])

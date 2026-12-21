@@ -11,12 +11,11 @@ import publish_propline_game_odds as publisher
 from cbb_opening_evaluation import (
     new_markets,
     side_openings,
-    total_quote,
     verify_receipt,
 )
 from cbb_poll import attach, build_panel, incomplete
 from dispatch_cbb_poll import dispatch
-from evaluate_cbb_openings import deliver, pushover, validate_pushover
+from evaluate_cbb_openings import pushover, validate_pushover
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
 TIP = (NOW + timedelta(hours=8)).isoformat()
@@ -153,12 +152,10 @@ class CbbDispatchTests(unittest.TestCase):
         self.assertEqual({k[2] for k in index}, {"moneyline", "spread", "total"})
         self.assertEqual(len(side_openings(data["poll"], index)[1]), 2)
         row = index["e1", "draftkings", "total"]
-        game = dict(game_id=1, home_id=2, away_id=3, neutral=False, tipoff=TIP)
-        q = total_quote(row, game, data["poll"]["observed_at"])
-        self.assertEqual(
-            (q["total"], q["over_price"], q["under_price"]), (144.5, -108, -112)
-        )
-        self.assertEqual(q["observed_at"], NOW.isoformat())
+        quote = row["quote"]
+        self.assertEqual((quote["over"]["line"], quote["over"]["price"],
+                          quote["under"]["price"]), (144.5, -108, -112))
+        self.assertEqual(data["poll"]["observed_at"], NOW.isoformat())
 
     def test_first_enrollment_suppresses_backlog_but_dispatches_panel(self):
         e = event()
@@ -226,51 +223,6 @@ class CbbDispatchTests(unittest.TestCase):
         self.assertTrue(incomplete({"meta": {"total": 2}}, 1))
         self.assertTrue(incomplete({"pagination": {"has_more": True}}, 1))
         self.assertTrue(incomplete({"complete": False}, 1))
-
-    def test_failed_notification_and_retry(self):
-        alert = dict(
-            category="underdog_spread",
-            market="spread",
-            book="fanduel",
-            team="Home",
-            side="HOME",
-            price=-107,
-            line=4.5,
-            at=(NOW - timedelta(days=3)).isoformat(),
-        )
-        game = dict(
-            home="Home",
-            away="Away",
-            home_score=71,
-            away_score=75,
-            home_spread=4,
-            tipoff=TIP,
-        )
-        q = [
-            dict(
-                alert=alert,
-                game=game,
-                title="FanDuel",
-                legacy_lines=[],
-                provider_tip=TIP,
-            )
-        ]
-        ledger = Mock()
-        send = Mock(return_value=True)
-        self.assertEqual(deliver(q, ledger, send)["sent"], 1)
-        body = send.call_args.args[1]
-        self.assertIn("Home +4.5 (-107) FanDuel", body)
-        self.assertNotIn("moneyline", body.lower())
-        deliver(q, ledger, Mock(side_effect=TimeoutError))
-        ledger.release.assert_not_called()
-        deliver(q, ledger, Mock(return_value=False))
-        ledger.release.assert_called_once()
-        self.assertEqual(
-            deliver(q, ledger, send)["sent"],
-            1,
-        )
-        self.assertEqual(send.call_count, 2)
-
 
 if __name__ == "__main__":
     unittest.main()
