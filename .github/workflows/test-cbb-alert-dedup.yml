@@ -15,8 +15,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 -m pip install --quiet --disable-pip-version-check --only-binary=:all: cryptography==50.0.0
           export PYTHONPATH=scripts
           python3 -m unittest discover -s tests -p test_alert_ledger.py -v
+          python3 -m unittest discover -s tests -p test_cbb_receipt_queue.py -v
           PYTHONPATH=scripts python3 - <<'PY'
           from concurrent.futures import ThreadPoolExecutor
           from datetime import UTC, datetime, timedelta

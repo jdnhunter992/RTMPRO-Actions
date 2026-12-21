@@ -210,24 +210,32 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
         print(f"::notice::Processing verified no-send clock recovery chunk {prior + 1}–{limit - 1}.")
         return [archived[sequence] for sequence in range(prior + 1, limit)]
     count = current_sequence - prior - 1
-    gap_allowance = sum(prior < seq < current_sequence for seq, _, _ in CANCELLED_BUILD)
-    if count > MAX_BACKFILL + gap_allowance:
-        raise RuntimeError(
-            f"CBB backlog is {count} slots, beyond the bounded receipt and verified-gap limit"
-        )
+    # Drain ordinary outages in bounded prefixes. Failing the newest dispatch
+    # forever leaves the state cursor stuck and makes the backlog grow on every
+    # publisher poll. A prefix keeps each Actions run bounded; subsequent
+    # publisher dispatches resume from the saved receipt cursor.
+    chunked = count > MAX_BACKFILL
+    stop_before = (
+        min(current_sequence, prior + MAX_BACKFILL + 1)
+        if chunked
+        else current_sequence
+    )
     missing, gaps = find_missing_receipts(
-        repo, publisher_run, prior + 1, current_sequence, artifact_root
+        repo, publisher_run, prior + 1, stop_before, artifact_root
     )
     if len(missing) > MAX_BACKFILL:
         raise RuntimeError(f"CBB backlog has more than {MAX_BACKFILL} actual receipts")
-    missing[current_sequence] = {
-        "publisher_run": str(publisher_run),
-        "receipt_id": receipt_id,
-        "state_path": str(Path(current_state).resolve()),
-    }
+    include_current = not chunked
+    if include_current:
+        missing[current_sequence] = {
+            "publisher_run": str(publisher_run),
+            "receipt_id": receipt_id,
+            "state_path": str(Path(current_state).resolve()),
+        }
     queue = []
     gap_before = []
-    for sequence in range(prior + 1, current_sequence + 1):
+    end = current_sequence + 1 if include_current else stop_before
+    for sequence in range(prior + 1, end):
         if sequence in gaps:
             gap_before.append(gaps[sequence])
             continue
@@ -237,11 +245,22 @@ def receipt_queue(repo, publisher_run, receipt_id, current_state, token, artifac
         item["gap_before"] = gap_before
         if clock_incident and sequence < current_sequence:
             item["clock_recovery"] = True
+        # Old receipts are retained as paper evidence, but an alert from a
+        # delayed catch-up would advertise an opening quote hours after it was
+        # observed. Only the receipt from this dispatch can emit live alerts.
+        if sequence < current_sequence:
+            item["paper_recovery"] = True
         queue.append(item)
         gap_before = []
-    print(
-        f"::notice::Recovering {count - len(gaps)} receipt(s) with {len(gaps)} verified gap(s) before poll {current_sequence}."
-    )
+    if chunked:
+        print(
+            f"::notice::Processing recovery chunk through poll {stop_before - 1}: "
+            f"{len(queue)} receipts, {len(gaps)} verified gaps; poll {current_sequence} remains queued."
+        )
+    else:
+        print(
+            f"::notice::Recovering {count - len(gaps)} receipt(s) with {len(gaps)} verified gap(s) before poll {current_sequence}."
+        )
     return queue
 
 
@@ -257,7 +276,8 @@ def process_receipt(item, root, board, snapshot):
 
     gaps = item.get("gap_before", [])
     # The first saved capture after this outage can contain long-open quotes.
-    paper = (item.get("clock_recovery") is True
+    paper = (item.get("paper_recovery") is True
+             or item.get("clock_recovery") is True
              or any(first <= sequence <= last for first, last in INCIDENT_PAPER_WINDOWS)
              or any(is_cancelled_gap(gap) for gap in gaps))
     env = dict(os.environ, CBB_RECEIPT_ID=item["receipt_id"],
