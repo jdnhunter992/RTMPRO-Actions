@@ -170,12 +170,16 @@ def scan(item, counts, only_market=None):
         try:
             _, get = access(venue)
             contracts = matches(item,venue,get)
+            if only_market and not any(c.market == only_market for c in contracts):
+                print("::notice::Retry contract unavailable or fixture not verified")
             if contracts:
                 counts[venue+"_fixtures"] += 1
             for c in sorted(contracts,key=lambda c:c.line,reverse=True):
                 if only_market and c.market != only_market:
                     continue
                 if not eligible(item,c):
+                    if only_market:
+                        print("::notice::Retry ineligible. Feed conflict", [venue,-1] in item.get("blocked_sides",[]))
                     continue
                 try:
                     levels = depth(c,get)
@@ -186,6 +190,13 @@ def scan(item, counts, only_market=None):
                     continue
                 counts[venue+"_books"] += 1
                 result = size(c,levels,limit)
+                if only_market and not result:
+                    if levels:
+                        price,qty = levels[0]
+                        print("::notice::Retry top ask",price,"whole depth",qty,
+                              "fee-inclusive cap",limit.quantize(D(".000001")))
+                    else:
+                        print("::notice::Retry no offers")
                 if result:
                     candidates.append((c,result))
                     break
