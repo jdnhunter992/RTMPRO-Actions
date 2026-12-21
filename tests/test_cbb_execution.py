@@ -43,8 +43,9 @@ class Execution(TestCase):
         self.save = Mock()
 
     def submit(self,c):
-        return execute(self.item,c,self.ledger,self.save,lambda:True,
-                       lambda item,c:(self.call,size(c,[(D(".49"),D(5000))],D(".534"))))
+        with patch("cbb_execution.fund",return_value=D(10)):
+            return execute(self.item,c,self.ledger,self.save,lambda:True,
+                           lambda item,c:(self.call,size(c,[(D(".49"),D(5000))],D(".534"))))
 
     def test_repeated_across_venues_on_timeout(self):
         with ThreadPoolExecutor(8) as pool:
@@ -145,6 +146,10 @@ class Execution(TestCase):
                             return dict(order_id=order_id,client_order_id=payload["client_order_id"],
                                         remaining_count="0",fill_count=payload["count"])
                         return dict(orderId=order_id,clientId=payload["clientId"])
+                    if route.endswith("/markets/ticker"):
+                        return dict(market=dict(ticker="ticker",status="active",exchange_index=3))
+                    if route.endswith("/subaccounts/balances"):
+                        return dict(subaccount_balances=[dict(subaccount_number=0,exchange_index=3,balance="20")])
                     if route.endswith("/balance"):
                         return dict(keyId="sub",balance="50.00000")
                     if route.endswith("/geolocation"):
@@ -214,3 +219,101 @@ class Execution(TestCase):
             self.assertEqual(self.submit(self.k),expected)
             self.assertEqual(bool(self.ledger.held),expected!="empty")
             self.assertEqual(self.call.call_count,2)
+
+
+class Funding(TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.contract=SimpleNamespace(venue="kalshi",market="KXNCAAMBSPREAD-26DEC22OKLASMU-SMU5",
+                                      line=D("-4.5"),outcome="yes")
+        self.plan=SimpleNamespace(cost_with_fees=D("9.6424"))
+        self.funds={0:D(15),3:D("7.30")}
+        self.moves=[]
+        self.journal=[]
+        self.lost=False
+
+    def call(self,path,payload=None):
+        if path.endswith("/balances"):
+            return dict(subaccount_balances=[dict(subaccount_number=0,exchange_index=k,balance=str(v))
+                for k,v in self.funds.items()]+[dict(subaccount_number=1,exchange_index=0,balance="500")])
+        if "/markets/" in path:
+            return dict(market=dict(ticker=self.contract.market,status="active",exchange_index=3))
+        self.assertTrue(path.endswith("/intra_exchange_instance_transfer"))
+        self.assertEqual(self.journal[-1],payload)
+        self.assertEqual(payload["source"],"event_contract")
+        self.assertEqual(payload["destination"],"event_contract")
+        self.moves.append(payload["amount"])
+        self.funds[payload["source_exchange_shard"]]-=D(payload["amount"])/10000
+        self.funds[payload["destination_exchange_shard"]]+=D(payload["amount"])/10000
+        if self.lost:
+            raise TimeoutError
+        return dict(transfer_id="ok")
+
+    def run_fund(self,ready=True):
+        from cbb_funding import fund
+        return fund(self.call,self.contract,self.plan,lambda:ready,self.journal.append)
+
+    def test_shortfall_then_no_repeat(self):
+        self.assertEqual(self.run_fund(),self.plan.cost_with_fees)
+        self.run_fund()
+        self.assertEqual(self.moves,[23424])
+
+    def test_split(self):
+        self.funds[0]=D(2)
+        self.funds[1]=D(1)
+        self.run_fund()
+        self.assertEqual(self.moves,[20000,3424])
+
+    def test_no_subaccount_or_stale(self):
+        self.assertIsNone(self.run_fund(False))
+        self.funds[0]=D(0)
+        self.assertIsNone(self.run_fund())
+        self.assertEqual(self.moves,[])
+
+    def test_timeout(self):
+        self.lost=True
+        with self.assertRaises(TimeoutError):
+            self.run_fund()
+        self.assertEqual(self.moves,[23424])
+
+    def test_retry_scope(self):
+        from cbb_funding import retry_allowed,clear_history
+        c=self.contract
+        old=dict(status="unknown",time="2026-12-21T21:43:33.298802+00:00",
+                 venue=c.venue,market=c.market,outcome="yes",line="-4.5")
+        self.assertTrue(retry_allowed(old,c))
+        for change in [dict(status="filled"),dict(time="later"),dict(order_id="id"),dict(line="-5.5")]:
+            self.assertFalse(retry_allowed(dict(old,**change),c))
+        for orders,fills in [([],[]),([1],[]),([],[1])]:
+            call=Mock(side_effect=[dict(orders=orders),dict(fills=fills)])
+            self.assertEqual(clear_history(call,c),not (orders or fills))
+
+    def test_single_retry_and_refresh(self):
+        from cbb_depth import Contract
+        c=Contract("kalshi",self.contract.market,"yes","no",D("-4.5"),D(".07"),D(1),
+                   datetime.now(UTC)+timedelta(hours=2))
+        old=dict(status="unknown",time="2026-12-21T21:43:33.298802+00:00",game_id=1,
+                 venue=c.venue,market=c.market,outcome="yes",line="-4.5")
+        item=dict(alert=dict(game_id=1,market="spread",rule="F_AND",team="A",line=-4,price=-110),
+                  game=dict(game_id=1,home="A",away="B",home_spread=-6))
+        ledger=Atomic()
+        posts=[]
+        def call(path,params=None,payload=None):
+            if path.endswith("/portfolio/orders"):
+                return dict(orders=[])
+            if path.endswith("/fills"):
+                return dict(fills=[])
+            if path.endswith("/events/orders"):
+                posts.append(payload)
+                return dict(order_id="oid",client_order_id=payload["client_order_id"],
+                            fill_count=payload["count"],remaining_count="0")
+            return self.call(path,payload)
+        plan=size(c,[(D(".49"),D(5000))],D(".534"))
+        refresh=Mock(return_value=(call,plan))
+        def run():
+            return execute(item,c,ledger,lambda r: self.journal.extend(r.get("transfers",[])),lambda:True,refresh,retry=old)
+        self.assertEqual(run(),"filled")
+        self.assertEqual(run(),"locked")
+        self.assertEqual(len(posts),1)
+        self.assertEqual(refresh.call_count,2)
+        self.assertEqual(len(self.moves),1)

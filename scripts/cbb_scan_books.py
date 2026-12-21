@@ -10,6 +10,7 @@ from cbb_depth import scan, depth, K, SERIES, Contract
 from cbb_preflight import access
 from decimal import Decimal as D
 from cbb_execution import execute
+from cbb_funding import retry_allowed
 from cbb_state import StateStore, key_material
 from cbb_poll import stamp
 from evaluate_cbb_openings import pushover
@@ -80,21 +81,33 @@ def process(store, submit=False):
             continue
         c,_ = results[0]
         journal = root/("order-"+str(int(gid))+".json")
+        retry = None
         if journal.exists():
             prior = json.loads(journal.read_text())
-            if prior["status"] not in ("empty","wait") or prior["sequence"] >= receipt["sequence"]:
+            candidate = next((x for x,_ in results if retry_allowed(prior,x)),None)
+            if candidate is not None and prior["sequence"] < receipt["sequence"]:
+                c = candidate
+                retry = prior
+            elif prior["status"] not in ("empty","wait") or prior["sequence"] >= receipt["sequence"]:
                 counts["held"] += 1
                 continue
         def save(record):
             record["sequence"] = receipt["sequence"]
             journal.write_text(json.dumps(record))
             store.save()
-        status = execute(item,c,ledger,save,ready)
+        status = execute(item,c,ledger,save,ready,retry=retry)
+        if retry is not None:
+            print("::notice::SMU single retry",status)
+        if status == "funding_unknown":
+            if not pushover("CBB | Check Kalshi transfer",f"{item['alert']['team']} · No order sent. Game locked."):
+                raise RuntimeError("Pushover failure")
         counts[status] += 1
         if status in ("filled","unknown","empty"):
             r = json.loads(journal.read_text())
             label = {"filled":"Full fill confirmed","unknown":"Order uncertain — check account",
                      "empty":"No fill — still watching"}[status]
+            if retry and status == "empty":
+                label = "No fill — retry complete"
             text = (f"{c.venue.title()} | {item['alert']['team']} {c.line:+f}\n"
                     f"Requested {r['quantity']} contracts at limit {r['limit']}. "
                     f"Estimated maximum cost ${r['max_cost']}.\nReference {r['client']}")
