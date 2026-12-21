@@ -182,6 +182,42 @@ def market_quote(book, event, kind, picked, full_game):
     return {"key": kind, "last_update": updated, "outcomes": outcomes}
 
 
+def exchange_rows(eid, book, raw, event, full_game):
+    """Keep individual full-game asks separate from main-line model inputs."""
+    if book not in ("novig", "kalshi") or unavailable(raw) or unavailable(event):
+        return
+    def closed(row):
+        return unavailable({k: v for k, v in row.items()
+                            if k not in ("alternate", "is_alternate_line", "main", "is_main")})
+    offers = {}
+    for market in raw["markets"]:
+        if market.get("key") != "spreads" or not full_game(market) or closed(market):
+            continue
+        for o in market.get("outcomes") or []:
+            if not isinstance(o, dict) or closed(o):
+                continue
+            side = next((s for s in ("home", "away") if o.get("name") == event[s + "_team"]), None)
+            line, price = o.get("point"), o.get("price")
+            if (not side or type(line) not in (int, float) or not -80 <= line <= 80
+                    or not (2 * float(line)).is_integer()
+                    or type(price) not in (int, float) or not 100 <= abs(price) <= 100000
+                    or int(price) != price):
+                continue
+            try:
+                times = [stamp(r["last_update"]) for r in (raw, market, o) if r.get("last_update")]
+                if not times or not (market.get("last_update") or o.get("last_update")):
+                    continue
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
+            key = side, line
+            row = [eid, book, side, line, int(price), min(times).isoformat()]
+            if key in offers and offers[key] != row:
+                offers[key] = None
+            else:
+                offers[key] = row
+    yield from filter(None, offers.values())
+
+
 def build_panel(events, clocks, sequence, selected, full_game):
     """The only input is the full, unfiltered response of the existing league request."""
     obs = stamp(clocks["observed_at"])
@@ -189,6 +225,7 @@ def build_panel(events, clocks, sequence, selected, full_game):
         raise ValueError("Missing complete poll or sequence")
     if not 0 <= (obs - stamp(clocks["captured_at"])).total_seconds() <= 60:
         raise ValueError("Invalid feed capture interval")
+    exchange = []
     panel, totals, seen = [], [], set()
     for raw in events:
         if raw.get("sport_key", "basketball_ncaab") != "basketball_ncaab":
@@ -236,6 +273,7 @@ def build_panel(events, clocks, sequence, selected, full_game):
                 "markets": [],
             }
             indexed[book] = item
+            exchange.extend(exchange_rows(eid, book, b, raw, full_game))
             if unavailable(b):
                 item["suspended"] = True
             for kind in MARKETS:
@@ -255,6 +293,7 @@ def build_panel(events, clocks, sequence, selected, full_game):
             "observed_at": clocks["observed_at"],
         },
         "totals": totals,
+        "exchange": exchange,
     }
 
 
@@ -283,6 +322,7 @@ def attach(state, panel, detection_time):
         "poll": poll,
         "new_ids": sorted(ids),
         "totals": totals,
+        "exchange": panel.get("exchange", []),
         "opening_digest": digest({k: state["markets"][k] for k in ids}),
     }
     state["cbb_receipt"] = {"id": digest(receipt), "data": receipt}

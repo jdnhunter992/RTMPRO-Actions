@@ -11,12 +11,11 @@ import traceback
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from alert_ledger import Ledger
-from cbb_alert_format import format_alert
+from cbb_exchange import monitor, register
 from cbb_opening_evaluation import POLICY, evaluate, merge_aliases, verify_receipt
 from cbb_publisher_incident import PRE_CAPTURE_FAILURES, is_cancelled_gap
 from cbb_state import StateStore, key_material
@@ -58,39 +57,6 @@ def pushover(title, message):
         return json.load(response).get("status") == 1
 
 
-def deliver(queue, ledger, send=pushover, *, accepted=None):
-    counts = Counter(sent=0)
-    for item in queue:
-        alert, game = item["alert"], item["game"]
-        msg = format_alert(game, alert, item["title"])
-        title, body = msg.split("\n", 1)
-        claim = ledger.claim_opening(game, alert, item["legacy_lines"])
-        if claim is None:
-            counts["duplicate"] += 1
-            continue
-        try:
-            ok = send(title, body)
-        except HTTPError as exc:
-            if 400 <= exc.code < 500 and exc.code != 408:
-                ledger.release(claim)
-            counts["delivery_error"] += 1
-            continue
-        except Exception:
-            # Keep ambiguous claims. A timeout can follow an accepted notification.
-            counts["delivery_unknown"] += 1
-            continue
-        if not ok:
-            ledger.release(claim)
-            counts["delivery_error"] += 1
-            continue
-        counts["sent"] += 1
-        counts[alert["category"] + "_sent"] += 1
-        if accepted is not None:
-            accepted.append((item, datetime.now(UTC).isoformat()))
-    return counts
-
-
-
 def _projection_text(projection):
     if not projection:
         return "Unavailable (no unique supported matchup)"
@@ -105,8 +71,8 @@ def _projection_text(projection):
 def cbb_summary_messages(analysis, receipt_id, sequence, delivery, queue=()):
     header = (
         f"*CBB opening analysis complete* · poll {sequence} · receipt `{receipt_id[:12]}`\n"
-        f"New markets received: {len(analysis)} · qualified take alerts: {len(queue)} · "
-        f"Pushover accepted: {delivery.get('sent', 0)}"
+        f"New markets received: {len(analysis)} · spread signals: {len(queue)} · watching: {delivery.get('watching', 0)} · "
+        f"Exchange Pushover accepted: {delivery.get('sent', 0)}"
     )
     blocks = []
     for row in analysis:
@@ -124,16 +90,12 @@ def cbb_summary_messages(analysis, receipt_id, sequence, delivery, queue=()):
             "away_score": game["away_score"], "home_score": game["home_score"],
             "total": game["total"], "home_spread": game["home_spread"],
         }
-        if alert["market"] == "total":
-            play = f"{alert['side']} {alert['line']} ({alert['price']:+d}) at {item['title']}"
-            why = "Combined total rule passed: 4-point gap, model agreement, and both EV gates."
-        else:
-            play = f"{alert['team']} {alert['line']:+g} ({alert['price']:+d}) at {item['title']}"
-            why = ("F_AND passed: >=1.5-point edge, F_H1/F_SC agreement and pricing checks."
-                   if alert["rule"] == "F_AND"
-                   else "Paired underdog signal qualified; positive-point spread selected from this snapshot.")
+        play = f"{alert['team']} {alert['line']:+g} ({alert['price']:+d}) at {item['title']}"
+        why = ("F_AND passed: >=1.5-point edge, F_H1/F_SC agreement and pricing checks."
+               if alert["rule"] == "F_AND"
+               else "Paired underdog signal qualified; positive-point spread selected from this snapshot.")
         blocks.append(
-            f"*TAKE ALERT · {game['away']} @ {game['home']} · {alert['category'].upper()}*\n"
+            f"*SPREAD SIGNAL · {game['away']} @ {game['home']} · {alert['category'].upper()}*\n"
             f"Selected: {play}\n"
             f"Projection: {_projection_text(projection)}\n"
             f"Why: {why}"
@@ -231,7 +193,6 @@ def process(
     paper_recovery=False,
 ):
     from first_receipt import OPERATOR_SCOPE, VERSION, OpeningModel
-    from cbb_book_followups import followups, register_accepted
     from side_feed import ALIASES
 
     live_board = read(boards / "live.json")
@@ -256,7 +217,7 @@ def process(
     counts = Counter()
     if previous and previous["id"] == receipt_id:
         # Same receipt can retry a definite rejection. The ledger owns delivery.
-        queue = previous["pending"]
+        queue = [i for i in previous["pending"] if i["alert"]["market"] == "spread"]
         analysis = previous.get("analysis", [])
         counts["retried_receipt"] += 1
     else:
@@ -347,6 +308,7 @@ def process(
                 allow_nan=False,
             )
         )
+        register(root, queue)
         # Publish all model state before any external send. A competing writer
         # which loses the branch lease cannot notify or overwrite the winner.
         store.save()
@@ -355,15 +317,8 @@ def process(
         print(json.dumps({"policy": POLICY, "sequence": poll["sequence"],
                           "counts": dict(counts)}, sort_keys=True))
         return counts
-    accepted = []
-    delivery = deliver(queue, ledger, send, accepted=accepted)
+    delivery = monitor(root, data, queue, live_board["games"], aliases, ledger, send)
     counts.update(delivery)
-    if accepted:
-        register_accepted(root, accepted)
-        # Persist accepted watches before attempting any follow-up.
-        store.save()
-    counts.update(followups(root, state, ledger, send, games=live_board["games"],
-                            aliases=aliases, events=poll["events"]))
     store.save()
     try:
         counts["slack_summary_parts"] = send_summary(

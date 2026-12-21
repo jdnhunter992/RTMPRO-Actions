@@ -111,25 +111,6 @@ def side_openings(poll, openings):
     return snapshot, eligible
 
 
-def total_quote(row, game, observed):
-    over, under = row["quote"]["over"], row["quote"]["under"]
-    if over["line"] != under["line"]:
-        raise ValueError("Unpaired total")
-    return {
-        **{k: game[k] for k in ("game_id", "home_id", "away_id", "tipoff", "neutral")},
-        "market": "full_game_total_including_ot",
-        "status": "pregame",
-        "main": True,
-        "is_opening": True,
-        "observed_at": observed,
-        "book": canonical(row["bookmaker"]),
-        "total": over["line"],
-        "over_price": over["price"],
-        "under_price": under["price"],
-    }
-
-
-
 def _opening_details(model, state, data, matches, new):
     rows = []
     index = {}
@@ -193,71 +174,16 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
     seen = stamp(poll["observed_at"])
     matches = fixture_index(model.totals.board["games"], aliases, poll["events"])
     new = new_markets(data, state, matches, resolved)
-    audit_rows, audit_index = _opening_details(model, state, data, matches, new)
+    audit_rows, _ = _opening_details(model, state, data, matches, new)
     counts = Counter(
         openings=len(data["new_ids"]), unmatched=len(data["new_ids"]) - len(new)
     )
-    alerts = []
-    for (eid, book, kind), row in sorted(new.items()):
-        if kind != "total":
-            continue
-        entry = audit_index.get((eid, book, kind))
-        try:
-            game = model.project(matches[eid])
-            q = total_quote(row, game, poll["observed_at"])
-            diagnostic = model.totals.evaluate(q, rule="combined", live=True)
-            result = model.total(q)
-        except (ValueError, KeyError, TypeError) as exc:
-            counts["invalid_total"] += 1
-            if entry is not None:
-                if entry.get("_projection_error"):
-                    entry["reason"] = (
-                        f"Projection unavailable ({entry['_projection_error']}); "
-                        "no total decision was made."
-                    )
-                elif isinstance(exc, ValueError) and str(exc) == "Review two-sided book margin":
-                    entry["reason"] = (
-                        "Quote rejected: combined implied probability exceeds the 120% limit "
-                        "(book margin is above 20%); no total decision was made."
-                    )
-                elif isinstance(exc, ValueError) and str(exc) == "Use American odds":
-                    entry["reason"] = "Quote rejected: prices must be valid American odds."
-                elif isinstance(exc, ValueError) and str(exc) == "Review total line":
-                    entry["reason"] = "Quote rejected: total line is outside the model's supported range."
-                else:
-                    entry["reason"] = (
-                        f"Invalid or unavailable quote ({type(exc).__name__}); "
-                        "no total decision was made."
-                    )
-            continue
-        alerts.extend(result["alerts"])
-        counts["total_" + result["reason"]] += 1
-        if entry is not None:
-            if result["alerts"]:
-                entry["decision"] = "TAKE"
-                entry["reason"] = f"{result['alerts'][0]['side']} passes: gap {diagnostic['gap']:+.1f} points; models agree; primary EV {diagnostic['mixed_ev']:.2%} and robust EV {diagnostic['lower_model_ev']:.2%} meet the combined rule."
-            elif result["reason"] == "game_already_flagged":
-                entry["reason"] = "Another total for this game was already selected; one total alert per game."
-            elif result["reason"] == "already_seen":
-                entry["reason"] = "This game and book were already processed; duplicate opening suppressed."
-            else:
-                failures = []
-                if abs(diagnostic["gap"]) < 4:
-                    failures.append(f"gap {abs(diagnostic['gap']):.1f} < 4 points")
-                if diagnostic.get("signals", {}).get("gap4") != diagnostic.get("signals", {}).get("robust2"):
-                    failures.append("model directions do not agree")
-                if diagnostic["mixed_ev"] < 0.02:
-                    failures.append(f"primary EV {diagnostic['mixed_ev']:.2%} < 2%")
-                if diagnostic["lower_model_ev"] < 0.02:
-                    failures.append(f"robust EV {diagnostic['lower_model_ev']:.2%} < 2%")
-                entry["reason"] = "Combined totals rule failed: " + ("; ".join(failures) or "no side cleared all gates") + "."
-
+    counts["totals_disabled"] = sum(r["market"] == "total" for r in audit_rows)
     snapshot, eligible = side_openings(poll, new)
     result = model.sides(snapshot, openings=eligible)
     if result["version"] != POLICY:
         raise ValueError("Wrong CBB decision policy")
-    alerts.extend(result["alerts"])
-    side_alerts = result["alerts"]
+    alerts = result["alerts"]
     counts.update(result["reasons"])
     counts["matched_games"] = result.get("matched", 0)
     counts["registered_books"] = result["registered_books"]
@@ -266,14 +192,6 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
     titles.update(
         {canonical(row["bookmaker"]): row["bookmaker_title"] for row in new.values()}
     )
-    old_lines = defaultdict(set)
-    for row in state["markets"].values():
-        if (
-            row.get("sport") == "ncaab"
-            and row.get("market") == "total"
-            and row.get("quote")
-        ):
-            old_lines[matches.get(row["event_id"])].add(row["quote"]["over"]["line"])
     out = []
     for alert in alerts:
         gid = alert["game_id"]
@@ -282,7 +200,6 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
         if (
             (alert["market"], alert["category"], alert["rule"])
             not in {
-                ("total", "total", "combined"),
                 ("spread", "spread", "F_AND"),
                 ("spread", "underdog_spread", "dog"),
             }
@@ -311,7 +228,6 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
                 "alert": alert,
                 "game": game,
                 "title": titles.get(alert["book"]),
-                "legacy_lines": sorted(old_lines[gid]),
                 "provider_tip": starts[0].isoformat(),
             }
         )
@@ -319,6 +235,7 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
         selected_spreads = [item["alert"] for item in out if item["alert"]["market"] == "spread"]
         for entry in audit_rows:
             if entry["market"] == "total":
+                entry["reason"] = "CBB totals disabled."
                 entry.pop("_row", None)
                 entry.pop("_quote", None)
                 continue
@@ -333,7 +250,7 @@ def evaluate(model, state, data, aliases, resolved, *, audit=None):
                     if offered.get("price") == alert["price"] and offered.get("line") == alert["line"]:
                         matching.append(alert)
                 if matching:
-                    entry["decision"] = "TAKE"
+                    entry["decision"] = "WATCH"
                     rule = matching[0]["rule"]
                     entry["reason"] = ("F_AND passed: >=1.5-point edge, F_H1/F_SC agreement, and pricing checks." if rule == "F_AND" else "Selected positive-point spread for a qualifying paired underdog signal; no second odds check.")
                 elif related:
