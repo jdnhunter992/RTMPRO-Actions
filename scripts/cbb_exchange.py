@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 import json
+import os
 import hashlib
 import uuid
 from urllib.error import HTTPError
@@ -155,6 +156,19 @@ def monitor(root, data, queue, games, aliases, ledger, send, *, clock=None):
         if not 900 <= (tip - now).total_seconds() <= 129600:
             continue
         if stamp(poll["observed_at"]) < stamp(a["at"]):
+            continue
+        if unavailable(event):
+            continue
+        item["validated_poll"] = poll.get("sequence")
+        item["checked_at"] = now.isoformat()
+        item["provider_tip"] = tip.isoformat()
+        selected = g["home_id"] if a["team"] == g["home"] else g["away_id"]
+        name = event["home_team"] if aliases.get(event["home_team"]) == selected else event["away_team"]
+        item["blocked_sides"] = [[b["key"], sign] for b in event["bookmakers"]
+                                 if b["key"] in RATES and not unavailable(b)
+                                 for sign in (-1,1) if contradicts(b,name,sign*3,now)]
+        if os.getenv("CBB_MODE") == "live" and os.getenv("CBB_ARMED") == "true":
+            # The direct FOK runner owns delivery. Never remove on a feed sighting.
             continue
         best = min(choices(item, event, offers[event["id"]], aliases, now, counts), default=None)
         if best is None:

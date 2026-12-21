@@ -150,6 +150,7 @@ def eligible(item, c):
     fair = g["home_spread" if a["team"]==g["home"] else "away_spread"]
     return (a["market"]=="spread" and a["rule"] in ("F_AND","dog")
             and a["game_id"]==g["game_id"] and c.line%1 != 0 and (c.line*2)%1==0
+            and (abs(c.line)<D("2.5") or [c.venue,1 if c.line>0 else -1] not in item.get("blocked_sides",[]))
             and c.line>=D(str(a["line"]))-D("1.5") and (a["rule"]!="dog" or c.line>0)
             and abs(c.line-D(str(fair)))<=10 and 900 <= (c.tip-datetime.now(UTC)).total_seconds() <= 129600)
 

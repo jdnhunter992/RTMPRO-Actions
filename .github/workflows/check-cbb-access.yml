@@ -70,4 +70,5 @@ jobs:
           CBB_NOVIG_PRIVATE_KEY: ${{ secrets.CBB_NOVIG_PRIVATE_KEY }}
           CBB_KALSHI_KEY_ID: ${{ secrets.CBB_KALSHI_KEY_ID }}
           CBB_KALSHI_PRIVATE_KEY: ${{ secrets.CBB_KALSHI_PRIVATE_KEY }}
+          CBB_CONTROL: 'yes'
         run: python scripts/cbb_scan_books.py
