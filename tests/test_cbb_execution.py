@@ -113,3 +113,59 @@ class Execution(TestCase):
         self.assertFalse(eligible(self.item,self.n))
         self.assertEqual(self.submit(self.n),"wait")
         self.call.assert_not_called()
+
+    def test_receipt_to_pushover_with_durable_replay(self):
+        """Run the live control flow using a file-backed journal and fake network."""
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import cbb_scan_books as runner
+        from test_alert_ledger import FakeLedger
+        for contract in [self.k,self.n]:
+            with self.subTest(venue=contract.venue), TemporaryDirectory() as work:
+                root=Path(work)
+                store=Mock()
+                store.restore.return_value=root
+                ledger=FakeLedger()
+                ledger.conflict=True
+                seq=100
+                self.item["validated_poll"]=seq
+                self.item["checked_at"]=datetime.now(UTC).isoformat()
+                self.item["alert"]["price"]=-110
+                self.item["game"].update(home_id=10,away_id=11)
+                (root/"exchange-watches.json").write_text(json.dumps({"1":self.item}))
+                (root/"receipt.json").write_text(json.dumps(dict(sequence=seq,id="checked")))
+                order_id=str(uuid.uuid4())
+                submitted=[]
+                def exchange(route,params=None,payload=None):
+                    if payload:
+                        self.assertEqual(json.loads((root/"order-1.json").read_text())["status"], "reserved")
+                        submitted.append(payload)
+                        if contract == self.k:
+                            return dict(order_id=order_id,client_order_id=payload["client_order_id"],
+                                        remaining_count="0",fill_count=payload["count"])
+                        return dict(orderId=order_id,clientId=payload["clientId"])
+                    if route.endswith("/balance"):
+                        return dict(keyId="sub",balance="50.00000")
+                    if route.endswith("/geolocation"):
+                        return {"code":None}
+                    if route.endswith("/book"):
+                        return dict(marketId="market",orders=dict(other=[dict(orderId="1",qty=3000,price=".51")]))
+                    if route.endswith("/orderbook"):
+                        return dict(orderbook_fp=dict(yes_dollars=[[".51","40"]]))
+                    if route.endswith(order_id):
+                        return dict(submitted[0],marketId="market",orderId=order_id,status="FILLED",remaining=0)
+                    raise AssertionError("Unexpected call")
+                env=dict(CBB_MODE="live",CBB_ARMED="true",GITHUB_REF="refs/heads/main",
+                         GITHUB_RUN_ATTEMPT="1",CBB_RECEIPT_ID="checked",CBB_PHASE="current")
+                with patch.dict(os.environ,env), patch.object(runner,"Ledger",return_value=ledger), \
+                     patch.object(runner,"scan",return_value=[(contract,None)]), \
+                     patch("cbb_execution.matches",return_value=[contract]), \
+                     patch("cbb_execution.access",return_value=("sub",exchange)), \
+                     patch.object(runner,"pushover",return_value=True) as send:
+                    runner.process(store,submit=True)
+                    runner.process(store,submit=True)
+                    self.assertEqual(len(submitted),1)
+                    self.assertEqual(json.loads((root/"order-1.json").read_text())["status"],"filled")
+                    send.assert_called_once()
+                    self.assertIn("Full fill confirmed",send.call_args.args[0])
