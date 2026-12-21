@@ -76,3 +76,18 @@ jobs:
           python scripts/run_cbb_receipt_queue.py --repo "$GITHUB_REPOSITORY" \
             --publisher-run "$PUBLISHER_RUN" --receipt-id "$CBB_RECEIPT_ID" \
             --state snapshot/opening-market-alerts/v1/state.json
+      - name: Notify confirmed fills in dedicated CBB subaccounts
+        if: ${{ !cancelled() && vars.CBB_FILLS_FROM != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CBB_FILLS_FROM: ${{ vars.CBB_FILLS_FROM }}
+          CBB_KALSHI_SUBACCOUNT: ${{ vars.CBB_KALSHI_SUBACCOUNT }}
+          CBB_KALSHI_KEY_ID: ${{ secrets.CBB_KALSHI_KEY_ID }}
+          CBB_KALSHI_PRIVATE_KEY: ${{ secrets.CBB_KALSHI_PRIVATE_KEY }}
+          CBB_NOVIG_KEY_ID: ${{ secrets.CBB_NOVIG_KEY_ID }}
+          CBB_NOVIG_PRIVATE_KEY: ${{ secrets.CBB_NOVIG_PRIVATE_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+        run: python scripts/cbb_fills.py
