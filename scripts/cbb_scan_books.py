@@ -71,7 +71,15 @@ def process(store, submit=False):
         def ready():
             return (active and authorized() and item.get("validated_poll")==receipt["sequence"]
                     and 0 <= (datetime.now(UTC)-stamp(item["checked_at"])).total_seconds() <= 300)
-        results = scan(item,counts)
+        journal = root/("order-"+str(int(gid))+".json")
+        old = json.loads(journal.read_text()) if journal.exists() else {}
+        target = None
+        if (old.get("status") == "unknown" and old.get("venue") == "kalshi"
+                and old.get("time") == "2026-12-21T21:43:33.298802+00:00"):
+            target = old["market"]
+        results = scan(item,counts,only_market=target) if target else scan(item,counts)
+        if target:
+            print("::notice::SMU exact strike qualified",bool(results),"current",ready())
         if not results:
             continue
         if notify and item.get("start_notified"):
@@ -80,7 +88,6 @@ def process(store, submit=False):
             counts["paper_ready"] += 1
             continue
         c,_ = results[0]
-        journal = root/("order-"+str(int(gid))+".json")
         retry = None
         if journal.exists():
             prior = json.loads(journal.read_text())

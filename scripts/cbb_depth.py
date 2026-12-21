@@ -126,13 +126,16 @@ def depth(contract, get):
     else:
         data = get(K+"/markets/"+c.market+"/orderbook")
         levels = data["orderbook_fp"].get(c.opposite+"_dollars") or []
+    # Kalshi displays hundredths even where we size in whole contracts.
+    # Never round up available depth or change the submitted increment.
+    unit = D(".01") if c.venue == "kalshi" else c.step
     asks = {}
     for p, n in levels:
         ask, qty = 1-D(p), D(n)
-        if not (0 < ask < 1 and qty.is_finite() and qty >= 0 and qty % c.step == 0):
+        if not (0 < ask < 1 and qty.is_finite() and qty >= 0 and qty % unit == 0):
             raise ValueError("Invalid depth")
         asks[ask] = asks.get(ask,D(0))+qty
-    return sorted(asks.items())
+    return sorted((price,(qty // c.step)*c.step) for price,qty in asks.items())
 
 
 def size(c, levels, limit):
@@ -156,10 +159,12 @@ def eligible(item, c):
             and abs(c.line-D(str(fair)))<=10 and 900 <= (c.tip-datetime.now(UTC)).total_seconds() <= 129600)
 
 
-def scan(item, counts):
+def scan(item, counts, only_market=None):
     candidates = []
     limit = D(str(cap(item["alert"]["price"])))
     for venue in ("novig","kalshi"):
+        if only_market and venue != "kalshi":
+            continue
         if os.getenv("CBB_SKIP_"+venue.upper())=="true" or counts[venue+"_restricted"]:
             continue
         try:
@@ -168,9 +173,17 @@ def scan(item, counts):
             if contracts:
                 counts[venue+"_fixtures"] += 1
             for c in sorted(contracts,key=lambda c:c.line,reverse=True):
+                if only_market and c.market != only_market:
+                    continue
                 if not eligible(item,c):
                     continue
-                levels = depth(c,get)
+                try:
+                    levels = depth(c,get)
+                except ValueError:
+                    if venue != "kalshi":
+                        raise
+                    print("::warning::Invalid Kalshi depth. Skipping this strike only.")
+                    continue
                 counts[venue+"_books"] += 1
                 result = size(c,levels,limit)
                 if result:

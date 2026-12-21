@@ -317,3 +317,15 @@ class Funding(TestCase):
         self.assertEqual(len(posts),1)
         self.assertEqual(refresh.call_count,2)
         self.assertEqual(len(self.moves),1)
+
+class DisplayedLiquidity(TestCase):
+    def test_round_down_only(self):
+        c=Contract("kalshi","ticker","yes","no",D("-4.5"),D(".07"),D(1),
+                   datetime.now(UTC)+timedelta(hours=2))
+        def book(q):
+            return depth(c,lambda _:dict(orderbook_fp=dict(no_dollars=[[".43","0.01"],[".51",q]])))
+        self.assertEqual(book("61.80")[0],(D(".49"),D(61)))
+        self.assertIsNone(size(c,book("18.99"),D(".534")))
+        self.assertEqual(size(c,book("19.00"),D(".534")).quantity,19)
+        with self.assertRaises(ValueError):
+            book("19.001")
