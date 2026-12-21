@@ -47,3 +47,27 @@ jobs:
           CBB_KALSHI_KEY_ID: ${{ secrets.CBB_KALSHI_KEY_ID }}
           CBB_KALSHI_PRIVATE_KEY: ${{ secrets.CBB_KALSHI_PRIVATE_KEY }}
         run: python scripts/cbb_preflight.py
+      - uses: actions/checkout@v6
+        with:
+          repository: jdnhunter992/RTM-PRO
+          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          ref: main
+          path: app-model
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/lib/ncaabTeamIdentity.js
+            /src/lib/ncaabTeamRankingsAliases.json
+          persist-credentials: false
+      - name: Read exchange depth and size paper orders
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CBB_STATE_KEY: ${{ secrets.CBB_STATE_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          CBB_NOVIG_KEY_ID: ${{ secrets.CBB_NOVIG_KEY_ID }}
+          CBB_NOVIG_PRIVATE_KEY: ${{ secrets.CBB_NOVIG_PRIVATE_KEY }}
+          CBB_KALSHI_KEY_ID: ${{ secrets.CBB_KALSHI_KEY_ID }}
+          CBB_KALSHI_PRIVATE_KEY: ${{ secrets.CBB_KALSHI_PRIVATE_KEY }}
+        run: python scripts/cbb_scan_books.py
