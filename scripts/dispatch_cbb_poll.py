@@ -28,6 +28,17 @@ def dispatch(state, repo, token, sequence, *, publisher_run, send=None):
     if send:
         send(inputs)
     else:
+        # A deliberate CBB pause must not fail the shared PropLine publisher.
+        workflow = f"https://api.github.com/repos/{repo}/actions/workflows/analyze-cbb-opening-markets.yml"
+        check = urllib.request.Request(workflow, headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(check, timeout=20) as response:
+            status = json.load(response)["state"]
+        if status == "disabled_manually":
+            print("CBB model paused. Skipping dispatch.")
+            return
+        if status != "active":
+            raise RuntimeError("CBB workflow unavailable")
         body = json.dumps({"ref": "main", "inputs": inputs}).encode()
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/actions/workflows/analyze-cbb-opening-markets.yml/dispatches",
