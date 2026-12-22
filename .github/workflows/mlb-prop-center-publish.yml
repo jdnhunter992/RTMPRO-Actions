@@ -1,0 +1,43 @@
+name: MLB Prop Center Data
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the Actions repository
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 1
+          path: action
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Restore mlb-prop-center-data Git snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python action/scripts/snapshot_git.py restore --branch 'mlb-prop-center-data' --path 'mlb-prop-center'
+      - name: Fetch MLB player logs and build prop-center JSON
+        env:
+          MLB_PROP_CENTER_OUTPUT_DIR: ${{ github.workspace }}/data
+        run: python action/action/scripts/publish_mlb_prop_center.py
+
+      - name: Publish mlb-prop-center-data Git snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python action/scripts/snapshot_git.py publish --branch 'mlb-prop-center-data' --path 'mlb-prop-center'
