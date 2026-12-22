@@ -645,6 +645,41 @@ def build_game_card_odds(sport, event, stamp):
     }
 
 
+def board_card(cache):
+    # Preserve the actual published opener and primary prices, including nulls.
+    # History, duplicate sportsbook arrays and charts stay in the event file.
+    return {key: cache.get(key) for key in (
+        'event_id', 'sport', 'home_team', 'away_team', 'commence_time', 'updated_at',
+        'current', 'opening', 'books',
+    )}
+
+
+def publish_daily_boards(root, sport, index_rows, cards, stamp):
+    directory = root / 'game-odds' / sport / 'cards'
+    by_day = defaultdict(list)
+    for row in index_rows:
+        eid = str(row['event_id'])
+        day = local_game_date(row['commence_time'], 'America/Chicago')
+        if not day:
+            continue
+        card = cards.get(eid)
+        if card is None:
+            # Completed games may be carried from the previous publication.
+            previous = read_json(directory.parent / 'events' / f'{slug(eid)}.json')
+            if not previous or str(previous.get('event_id')) != eid:
+                continue
+            card = board_card(previous)
+        by_day[day].append(card)
+    for day, games in by_day.items():
+        write_json(directory / f'{day}.json', {
+            'sport': sport, 'game_date': day, 'updated_at': stamp, 'games': games,
+        })
+    for previous in directory.glob('????-??-??.json'):
+        if previous.stem not in by_day:
+            previous.unlink()
+    return sorted(by_day)
+
+
 def carry_recent_existing(root, sport, current_ids, index_rows):
     index_path = root / 'game-odds' / sport / 'index.json'
     prior = read_json(index_path) or {}
@@ -688,6 +723,7 @@ def main():
                   and (start := parse_ts(event.get('commence_time'))) is not None
                   and start > cutoff]
         index_rows = []
+        board_cards = {}
         bookmaker_keys = set()
         games_with_prices = set()
         for event in events:
@@ -698,6 +734,8 @@ def main():
             existing = read_json(path)
             cache = build_cache(sport, event, existing or {}, stamp)
             write_json(path, cache)
+            if sport in ('nba', 'nhl'):
+                board_cards[eid] = board_card(cache)
             card_game = build_game_card_odds(sport, event, stamp)
             if card_game:
                 card_games.append(card_game)
@@ -713,9 +751,10 @@ def main():
         # Stable ordering and de-duplication by event id.
         by_id = {str(r['event_id']): r for r in index_rows if r.get('event_id')}
         index_rows = sorted(by_id.values(), key=lambda r: str(r.get('commence_time') or ''))
-        write_json(root / 'game-odds' / sport / 'index.json', {
-            'sport': sport, 'provider': provider, 'updated_at': stamp, 'events': index_rows,
-        })
+        index = {'sport': sport, 'provider': provider, 'updated_at': stamp, 'events': index_rows}
+        if sport in ('nba', 'nhl'):
+            index['card_dates'] = publish_daily_boards(root, sport, index_rows, board_cards, stamp)
+        write_json(root / 'game-odds' / sport / 'index.json', index)
         summary[sport] = {
             'current_events': len(events),
             'cached_events': len(index_rows),

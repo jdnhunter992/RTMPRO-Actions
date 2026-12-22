@@ -9,12 +9,14 @@ import re
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 BASE = 'https://prod-website.pikkit.app'
 MARKETS = {'moneyline': ('home', 'away'), 'spread': ('home', 'away'), 'total': ('over', 'under')}
 SPORT_DAY_WINDOWS = {'MLB': 1, 'NBA': 1, 'NCAAB': 1, 'WNBA': 1, 'NHL': 1}
+FLAT_PAGE_SIZE = 20
 FOOTBALL_LEAGUES = ('NFL', 'NCAAFB')
 DEFAULT_LEAGUES = ('MLB', 'NCAAFB', 'NBA', 'NCAAB', 'NFL', 'WNBA', 'NHL')
 # Pikkit calls men's college basketball NCAAM. Keep the app's published feed
@@ -63,6 +65,16 @@ def fetch_json(path, token, attempts=4):
     raise RuntimeError('Request failed')
 
 
+def schedule_clock(now, utc_offset=None, start_date=None):
+    """Use the same local day for Pikkit's selector and its UTC offset."""
+    zone = (ZoneInfo('America/New_York') if utc_offset is None
+            else dt.timezone(dt.timedelta(hours=utc_offset)))
+    day = dt.date.fromisoformat(start_date) if start_date else now.astimezone(zone).date()
+    # Use the requested slate's offset even on a daylight-saving changeover.
+    noon = dt.datetime.combine(day, dt.time(12), tzinfo=zone)
+    return day, int(noon.utcoffset().total_seconds() / 3600)
+
+
 def resolve_week(league, date, override=None):
     if override is not None:
         if override < 1 or override > 25:
@@ -107,6 +119,8 @@ def discover_league(league, date_selector, token, utc_offset=-5, request=fetch_j
                 raise RuntimeError(f'{league} indicates further pages but has no next offset')
         else:
             raise RuntimeError(f'Unexpected {league} schedule response ({type(response).__name__})')
+        previous_size = len(events)
+        event_count = 0
         for item in items:
             if not isinstance(item, dict) or item.get('type') != 'event':
                 continue
@@ -117,6 +131,12 @@ def discover_league(league, date_selector, token, utc_offset=-5, request=fetch_j
             if reported and reported != league:
                 raise RuntimeError(f'{league} schedule contains {reported} event')
             events[event['_id']] = event
+            event_count += 1
+        # The flat response interleaves date headers and game rows. It has
+        # no cursor. Probe past a full page, counting only games, and stop
+        # if this league ignores offsets and repeats the same page.
+        if isinstance(response, list) and event_count >= FLAT_PAGE_SIZE and len(events) > previous_size:
+            next_offset = offset + event_count
         if next_offset is None:
             break
         if not isinstance(next_offset, int) or isinstance(next_offset, bool) or next_offset <= offset:
@@ -166,7 +186,7 @@ def extract(event_id, listing, payload, timestamp):
             raise ValueError(f'{market}: percentages do not sum to 100')
         market_data[market] = out
     if not any(market_data.values()):
-        raise ValueError('No consensus market data')
+        raise NoCommunityData('No consensus market data')
     lg = canonical_league_code((evt_info.get('league') or {}).get('short') or (listing.get('event_info') or {}).get('league', {}).get('short'))
     return {
         'event_id': event_id, 'league': lg, 'start_time': info.get('start_time') or listing.get('start_time'),
@@ -180,14 +200,14 @@ def extract(event_id, listing, payload, timestamp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--start-date', default=os.getenv('START_DATE', dt.datetime.now(dt.timezone.utc).date().isoformat()))
+    parser.add_argument('--start-date', default=os.getenv('START_DATE'))
     parser.add_argument('--days', type=int, default=int(os.getenv('DAYS_AHEAD', '7')),
                         help='Date window for non-football leagues; football uses its selected week')
     parser.add_argument('--leagues', default=os.getenv('LEAGUES', 'all'), help='all or comma-separated league codes e.g. NCAAB,NCAAFB,MLB,NBA,NFL,NHL (NCAAB is always included and sent to Pikkit as NCAAM)')
     parser.add_argument('--out', default='data')
     parser.add_argument('--nfl-week', type=int, default=int(os.environ['NFL_WEEK']) if os.environ.get('NFL_WEEK') else None)
     parser.add_argument('--ncaafb-week', type=int, default=int(os.environ['NCAAFB_WEEK']) if os.environ.get('NCAAFB_WEEK') else None)
-    parser.add_argument('--utc-offset', type=int, default=int(os.getenv('PIKKIT_UTC_OFFSET', '-5')))
+    parser.add_argument('--utc-offset', type=int, default=os.getenv('PIKKIT_UTC_OFFSET'))
     parser.add_argument('--delay', type=float, default=float(os.getenv('REQUEST_DELAY_SECONDS', '0.7')))
     parser.add_argument('--event-delay-min', type=float, default=float(os.getenv('EVENT_DELAY_MIN_SECONDS', '5')))
     parser.add_argument('--event-delay-max', type=float, default=float(os.getenv('EVENT_DELAY_MAX_SECONDS', '10')))
@@ -198,11 +218,13 @@ def main():
         return 2
     if not 1 <= args.days <= 14 or args.delay < 0 or args.event_delay_min < 0 or args.event_delay_max < args.event_delay_min:
         parser.error('--days must be 1–14; delays must be nonnegative and event-delay-max must be at least event-delay-min')
-    start = dt.date.fromisoformat(args.start_date)
+    now = dt.datetime.now(dt.timezone.utc)
+    start, utc_offset = schedule_clock(now, args.utc_offset, args.start_date)
+    print(f'Pikkit schedule date={start}, UTC offset={utc_offset:+d}', flush=True)
     leagues_filter = None if args.leagues.lower() == 'all' else {
         canonical_league_code(value) for value in args.leagues.split(',') if value.strip()
     }
-    captured_at = dt.datetime.now(dt.timezone.utc).isoformat()
+    captured_at = now.isoformat()
     all_events = {}
     requested_leagues = set(DEFAULT_LEAGUES) if leagues_filter is None else leagues_filter
     # Older Base44 dispatches may still send the six-sport list. Keep the
@@ -211,14 +233,20 @@ def main():
     for league in sorted(requested_leagues):
         if league in FOOTBALL_LEAGUES:
             override = args.nfl_week if league == 'NFL' else args.ncaafb_week
-            selector = resolve_week(league, start, override)
+            try:
+                selector = resolve_week(league, start, override)
+            except ValueError:
+                if override is not None:
+                    raise
+                print(f'{league}: outside configured football weeks for {start}, skipping league', flush=True)
+                continue
             selectors = [selector]
         else:
             scan_days = min(args.days, SPORT_DAY_WINDOWS.get(league, args.days))
             selectors = [(start + dt.timedelta(days=i)).isoformat() for i in range(scan_days)]
         discovered = 0
         for selector in selectors:
-            events, pages = discover_league(league, selector, token, args.utc_offset)
+            events, pages = discover_league(league, selector, token, utc_offset)
             discovered += len(events)
             all_events.update(events)
             print(f'{league} selector={selector}: {len(events)} games over {pages} league page(s)', flush=True)
@@ -239,8 +267,7 @@ def main():
             print(f'[{count}/{len(selected)}] OK {event_id}', flush=True)
         except NoCommunityData as exc:
             listing_league = canonical_league_code(((listing.get('event_info') or {}).get('league') or {}).get('short')) or 'UNKNOWN'
-            by_league.setdefault(listing_league, [])
-            print(f'[{count}/{len(selected)}] SKIP {event_id}: {exc}', flush=True)
+            print(f'[{count}/{len(selected)}] SKIP {listing_league} {event_id}: {exc}', flush=True)
         except Exception as exc:
             errors.append({'event_id': event_id, 'reason': str(exc)})
             print(f'[{count}/{len(selected)}] ERROR {event_id}: {exc}', file=sys.stderr, flush=True)
@@ -250,6 +277,9 @@ def main():
             time.sleep(delay)
     if errors:
         print(f'{len(errors)} event failures; refusing to publish incomplete files. First errors: {json.dumps(errors[:8])}', file=sys.stderr)
+        return 1
+    if not by_league:
+        print('No usable community splits. Keeping the last published snapshot.', file=sys.stderr)
         return 1
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

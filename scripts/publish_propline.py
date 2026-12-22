@@ -199,7 +199,7 @@ def cfb_name_parts(value):
 
 def is_non_player(sport,name):
  key=re.sub(r'[^a-z0-9]+',' ',norm(name)).strip()
- if key in {'no touchdown scorer','no goal scorer','no home run','none','no player'}: return True
+ if key in {'no touchdown scorer','no goal scorer','no goalscorer','no home run','none','no player'}: return True
  if sport=='cfb' and re.search(r'\b(defense|defence|d st|def st|dst)\b',key): return True
  return False
 
@@ -209,6 +209,63 @@ ESPN_LEAGUES={
  'nhl':('hockey','nhl'),
  'mlb':('baseball','mlb'),'epl':('soccer','eng.1'),
 }
+
+# Resolve provider spellings against the two teams in this event. An alias
+# never selects a player unless there is a single matching NHL roster row.
+NHL_NAMES={
+ 'freddy gaudreau':'frederick gaudreau', 'jacob middleton':'jake middleton',
+ 'mitchell marner':'mitch marner', 'nicholas paul':'nick paul',
+ 'gabriel perreault':'gabe perreault', 'john jason peterka':'jj peterka',
+ 'zack bolduc':'zachary bolduc', 'alexander kaskimaki':'aleksanteri kaskimaki',
+ 'janis jerome moser':'jj moser', 'maxwell crozier':'max crozier',
+ 'jeffrey viel':'jeff viel', 'benjamin kindel':'ben kindel',
+ 'nicholas robertson':'nick robertson', 'thomas novak':'tommy novak',
+ 'alex kerfoot':'alexander kerfoot', 'cameron lund':'cam lund',
+ 'alex wennberg':'alexander wennberg', 'elias petterson':'elias pettersson',
+ 'elias nils pettersson':'elias pettersson',
+}
+NHL_CODES={'LA':'LAK','NJ':'NJD','SJ':'SJS','TB':'TBL','UTAH':'UTA','WSH':'WSH','WAS':'WSH'}
+
+def nhl_name_key(name):
+ key=' '.join(player_name_tokens(re.sub(r'\s*#\d+$','',name)))
+ return NHL_NAMES.get(key,key)
+
+def nhl_roster_rows(team):
+ abbr=team['abbreviation'].upper()
+ code=NHL_CODES.get(abbr,abbr)
+ if not re.fullmatch('[A-Z]{3}',code): raise ValueError('Invalid NHL team code')
+ req=urllib.request.Request('https://api-web.nhle.com/v1/roster/'+code+'/current',
+                            headers={'Accept':'application/json','User-Agent':'RTMPro-Player-List-Cache'})
+ with urllib.request.urlopen(req,timeout=20) as res: payload=json.load(res)
+ rows=[]
+ for group in ('forwards','defensemen','goalies'):
+  for athlete in payload.get(group,[]):
+   name=' '.join(athlete.get(k,{}).get('default','') for k in ['firstName','lastName']).strip()
+   if not name or not athlete.get('id'): continue
+   rows.append({'id':'nhl:'+str(athlete['id']),'displayName':name,
+                'sweaterNumber':athlete.get('sweaterNumber'),'position':athlete.get('positionCode')})
+ if not rows: raise ValueError('NHL roster unavailable')
+ return rows
+
+def nhl_player_for(name,raw_id,event,index):
+ teams=index.get('event_teams',{}).get(str(event.get('id') or ''),[])
+ allowed={str(t['id']) for t in teams}
+ if not allowed: return None
+ pid=str(raw_id or '').lower().strip()
+ if pid.isdigit(): pid='nhl:'+pid
+ player=index.get('by_id',{}).get(pid)
+ if player and str(player['id']) in allowed: return player
+ candidates=index.get('by_tokens',{}).get(nhl_name_key(name),[])
+ number=re.search(r'#(\d+)$',name)
+ pos=re.search(r'\(([FDG])\)$',name)
+ choices={}
+ for candidate in candidates:
+  if str(candidate['id']) not in allowed: continue
+  if number and str(candidate.get('sweaterNumber'))!=number.group(1): continue
+  if pos and candidate.get('position') not in ({'F','C','R','L','RW','LW'} if pos.group(1)=='F' else {pos.group(1)}): continue
+  choices[candidate['player_id']]=candidate
+ return next(iter(choices.values())) if len(choices)==1 else None
+
 
 def espn_roster_index(sport,events,cache_root):
  """Resolve PropLine player IDs/names to event teams and positions."""
@@ -258,12 +315,16 @@ def espn_roster_index(sport,events,cache_root):
    if candidate: matched.append(candidate); team_ids.add(str(candidate['id']))
   event_teams[eid]=matched
  def roster(team_id):
-  path=cache_dir/f'{team_id}.json'
+  path=cache_dir/(f'nhl-{team_id}.json' if sport=='nhl' else f'{team_id}.json')
   try:
    data=json.loads(path.read_text(encoding='utf-8'))
    fetched=datetime.fromisoformat(str(data.get('fetched_at','')).replace('Z','+00:00'))
-   if (datetime.now(timezone.utc)-fetched).total_seconds()<7*86400 and isinstance(data.get('athletes'),list): return team_id,data['athletes']
+   if (datetime.now(timezone.utc)-fetched).total_seconds()<(6*3600 if sport=='nhl' else 7*86400) and isinstance(data.get('athletes'),list): return team_id,data['athletes']
   except (OSError,ValueError,TypeError,json.JSONDecodeError): pass
+  if sport=='nhl':
+   rows=nhl_roster_rows(unique[team_id])
+   write_json(path,{'fetched_at':datetime.now(timezone.utc).isoformat(),'athletes':rows})
+   return team_id,rows
   url=f'{base}/teams/{team_id}/roster'
   req=urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'RTMPro-Player-List-Cache'})
   with urllib.request.urlopen(req,timeout=25) as res: payload=json.load(res)
@@ -291,6 +352,9 @@ def espn_roster_index(sport,events,cache_root):
      pid=str(athlete.get('id') or '').strip(); name=athlete.get('displayName') or athlete.get('fullName') or athlete.get('name')
      pos=athlete.get('position')
      info={**team_data,'name':str(name or '').strip(),'position':pos.get('abbreviation') if isinstance(pos,dict) else pos}
+     if sport=='nhl':
+      info.update(player_id=pid,sweaterNumber=athlete.get('sweaterNumber'),position_source='nhl')
+      by_tokens[nhl_name_key(name)].append(info)
      if pid: by_id[pid]=info
      if name:
       by_name[norm(name)].append(info)
@@ -500,6 +564,11 @@ def cfb_depth_position_for(name,team_info,roster_index):
 def roster_team_for(sport,outcome,name,event,roster_index):
  direct=outcome.get('team') or outcome.get('team_abbr') or outcome.get('team_abbreviation')
  raw_id=str(outcome.get('player_id') or outcome.get('athlete_id') or '').strip()
+ if sport=='nhl':
+  match=nhl_player_for(name,raw_id,event,roster_index)
+  if match: return match
+  # Never collapse two same-name teammates by guessing their position.
+  return {'team':direct,'position':outcome.get('position'),'position_source':'propline'}
  pid=raw_id.split(':',1)[1] if raw_id.lower().startswith('espn:') else raw_id
  candidate=roster_index.get('by_id',{}).get(pid)
  clean,suffix=cfb_name_parts(name) if sport=='cfb' else (name,None)
@@ -743,6 +812,8 @@ def build_sport(sport,events,root,stamp,key,roster_index=None):
      if is_non_player(sport,raw_name): continue
      player_id=outcome.get('player_id') or outcome.get('athlete_id')
      team_info=roster_team_for(sport,outcome,raw_name,ev,roster_index)
+     if sport=='nhl' and team_info.get('player_id'):
+      player_id=team_info['player_id']
      if sport=='cfb':
       depth_position=cfb_depth_position_for(name,team_info,roster_index)
       if depth_position and (team_info.get('position_source')!='espn' or not has_position(team_info.get('position'))):
@@ -759,7 +830,9 @@ def build_sport(sport,events,root,stamp,key,roster_index=None):
      # absent or vary between books. Fuzzy joining here keeps every book and
      # market for an athlete together in one published file.
      identity='name:'+' '.join(player_name_tokens(name))+'|team:'+norm(player_team)
-     if identity not in players:
+     if sport=='nhl' and player_id:
+      identity=player_identity(player_id,name,player_team)
+     elif identity not in players and sport!='nhl':
       identity=match_existing_player(players,name,player_team,player_id) or identity
      p=players.get(identity)
      if p is None:

@@ -1,7 +1,7 @@
+import { nhlGameReport, nhlReportUrl } from './nhl_reports.ts';
 const NHL_STATS_ROOT = 'https://api.nhle.com/stats/rest/en';
 const NHL_WEB_ROOT = 'https://api-web.nhle.com/v1';
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const CACHE = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
 const LEAGUE_PBP_CACHE_TTL_MS = 60 * 60 * 1000;
 const LEAGUE_PBP_CACHE = new Map<number, { expiresAt: number; value: any }>();
 const LEAGUE_PBP_IN_FLIGHT = new Map<number, Promise<any>>();
@@ -43,13 +43,16 @@ async function getJson(url: URL | string) {
         signal: AbortSignal.timeout(30_000),
       });
       if (response.ok) return await response.json();
-      const detail = (await response.text()).slice(0, 180);
-      const error = new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
-      if (response.status < 500 && response.status !== 429) throw error;
+      await response.body?.cancel();
+      const error = new Error(`HTTP ${response.status}`);
+      if (response.status < 500 && response.status !== 429 && response.status !== 408) {
+        lastError = error;
+        break;
+      }
       lastError = error;
       const retryAfter = Number(response.headers.get('retry-after'));
       const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 750 * (2 ** attempt);
-      await new Promise((resolve) => setTimeout(resolve, Math.min(15_000, delay)));
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, Math.min(15_000, delay)));
     } catch (error) {
       lastError = error;
       if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, Math.min(15_000, 750 * (2 ** attempt))));
@@ -81,33 +84,22 @@ async function fetchTeamEdgeStats(teamId: number, seasonId: number) {
   };
 }
 
-async function fetchReportPage(report: string, seasonId: number, teamIds: number[], start: number) {
-  const url = new URL(`${NHL_STATS_ROOT}/team/${report}`);
-  url.searchParams.set('isAggregate', 'false');
-  url.searchParams.set('isGame', 'true');
-  url.searchParams.set('sort', 'gameDate');
-  url.searchParams.set('start', String(start));
-  url.searchParams.set('limit', '100');
-  url.searchParams.set('cayenneExp', `gameTypeId=2 and seasonId=${seasonId} and teamId in (${teamIds.join(',')})`);
-  return getJson(url);
-}
+const reportCache = new Map<string, { expiresAt: number; rows: Promise<any[]> }>();
 
 async function fetchReportGames(report: string, seasonId: number, teamIds: number[]) {
-  const first = await fetchReportPage(report, seasonId, teamIds, 0);
-  const rows = Array.isArray(first?.data) ? first.data : [];
-  const total = Number(first?.total) || rows.length;
-  if (total <= rows.length) return rows;
-  const pageStarts = Array.from({ length: Math.ceil(total / 100) - 1 }, (_, index) => (index + 1) * 100);
-  const pages: any[] = [];
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < pageStarts.length) {
-      const start = pageStarts[cursor++];
-      pages.push(await fetchReportPage(report, seasonId, teamIds, start));
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, pageStarts.length) }, worker));
-  return [...rows, ...pages.flatMap((page) => Array.isArray(page?.data) ? page.data : [])];
+  const key = seasonId + ':' + report;
+  const now = Date.now();
+  let item = reportCache.get(key);
+  if (!item || item.expiresAt <= now) {
+    for (const [k, v] of reportCache) if (v.expiresAt <= now) reportCache.delete(k);
+    if (reportCache.size >= 32) reportCache.delete(reportCache.keys().next().value!);
+    const rows = nhlGameReport(report, seasonId, getJson);
+    item = { expiresAt: now + CACHE_TTL_MS, rows };
+    reportCache.set(key, item);
+    rows.catch(() => { if (reportCache.get(key)?.rows === rows) reportCache.delete(key); });
+  }
+  const teams = new Set(teamIds);
+  return (await item.rows).filter(row => teams.has(Number(row.teamId)));
 }
 
 function elapsedInPeriod(value: unknown) {
@@ -364,7 +356,7 @@ function buildLeagueAdvancedPbp(seasonId: number, teams: any[]) {
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(12, gameIds.length) }, worker));
+      await Promise.all(Array.from({ length: Math.min(4, gameIds.length) }, worker));
       const pbpCoverage = gameIds.length ? Object.keys(baseEventSplitsByGameId).length / gameIds.length : 0;
       if (!gameIds.length || pbpCoverage < 0.9) {
         throw new Error(`NHL league play-by-play returned only ${Object.keys(baseEventSplitsByGameId).length} of ${gameIds.length} games.`);
@@ -1068,7 +1060,7 @@ function buildGameEventSplits(payload: any, teamIdsByAbbr: Record<string, number
     }
 
     if (['shot-on-goal', 'goal', 'missed-shot', 'blocked-shot'].includes(type)) {
-      const attemptAbbr = abbrById.get(shotTeamId);
+      const attemptAbbr = shotTeamId == null ? undefined : abbrById.get(shotTeamId);
       const shooterId = Number(details?.shootingPlayerId);
       const shooterTeamId = Number(rosterTeamByPlayer.get(shooterId) || shotTeamId);
       const shooterPosition = positionName(shooterId);
@@ -1219,6 +1211,10 @@ async function fetchComparison(seasonId: number, activeTeams: any[], awayAbbr: s
     }
   }
   const reportResults = await Promise.allSettled(REPORTS.map((report) => fetchReportGames(report, seasonId, ids)));
+  for (const [i, result] of reportResults.entries()) {
+    if (result.status === 'rejected') throw new Error('Failed NHL team report ' + REPORTS[i], { cause: result.reason });
+    if (!result.value.length) throw new Error('Empty NHL team report ' + REPORTS[i]);
+  }
   const gamesByTeamId: Record<string, Record<string, any>> = Object.fromEntries(ids.map((id) => [String(id), {}]));
   reportResults.forEach((result, index) => {
     if (result.status !== 'fulfilled') {
@@ -1241,12 +1237,9 @@ async function fetchComparison(seasonId: number, activeTeams: any[], awayAbbr: s
   });
   const gameIds = [...new Set(Object.values(gamesByTeamId).flatMap((teamGames) => Object.keys(teamGames)))];
   const eventSplitsByGameId: Record<string, any> = {};
-  let leagueAdvanced: any = null;
-  try {
-    leagueAdvanced = await buildLeagueAdvancedPbp(seasonId, activeTeams);
-  } catch (error) {
-    console.warn('NHL league-wide PBP shot-quality build unavailable; falling back to matchup PBP:', error);
-  }
+  // League ranks are a publication requirement. A matchup-only retry
+  // would repeat the same requests and still fail the rank check.
+  const leagueAdvanced = await buildLeagueAdvancedPbp(seasonId, activeTeams);
   for (const gameId of gameIds) {
     const base = leagueAdvanced?.baseEventSplitsByGameId?.[gameId];
     const advanced = leagueAdvanced?.eventSplitsByGameId?.[gameId];
@@ -1262,14 +1255,14 @@ async function fetchComparison(seasonId: number, activeTeams: any[], awayAbbr: s
         const gameAbbreviations = [
           abbrById.get(Number(pbp?.homeTeam?.id)),
           abbrById.get(Number(pbp?.awayTeam?.id)),
-        ].filter(Boolean);
+        ].filter((abbr): abbr is string => Boolean(abbr));
         eventSplitsByGameId[gameId] = buildGameEventSplits(pbp, teamIdsByAbbr, gameAbbreviations);
       } catch (error) {
         console.warn(`NHL play-by-play unavailable for game ${gameId}:`, error);
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(12, missingGameIds.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(4, missingGameIds.length) }, worker));
 
   const headToHeadGames = await headToHeadPromise;
 
@@ -1319,20 +1312,13 @@ async function fetchAggregateTeamStats(seasonId: number, teams: any[]) {
     return [abbr, { teamAbbr: abbr, teamName: team?.fullName || team?.name || abbr, seasonId, rankByStat: {} }];
   }));
   const reportResults = await Promise.allSettled(TEAM_STATS_REPORTS.map(async ({ report, sort }) => {
-    const url = new URL(`${NHL_STATS_ROOT}/team/${report}`);
-    url.searchParams.set('isAggregate', 'true');
-    url.searchParams.set('isGame', 'false');
-    url.searchParams.set('sort', sort);
-    url.searchParams.set('start', '0');
-    url.searchParams.set('limit', '100');
-    url.searchParams.set('cayenneExp', `gameTypeId=2 and seasonId=${seasonId}`);
+    const url = nhlReportUrl('team/' + report, seasonId, 0, sort, 'team');
     const payload = await getJson(url);
     return { report, rows: Array.isArray(payload?.data) ? payload.data : [] };
   }));
   reportResults.forEach((result, index) => {
     if (result.status !== 'fulfilled') {
-      console.warn(`NHL aggregate report ${TEAM_STATS_REPORTS[index].report} unavailable:`, result.reason);
-      return;
+      throw new Error('Failed aggregate report ' + TEAM_STATS_REPORTS[index].report, { cause: result.reason });
     }
     for (const row of result.value.rows) {
       const teamId = Number(row?.teamId);
@@ -1577,7 +1563,7 @@ async function main() {
   console.log(`Published ${teams.length} team files, standings, team leaderboards, H2H index, and ${comparison.eventGameCount}/${comparison.requestedGameCount} PBP games.`);
 }
 
-main().catch((error) => {
+if (import.meta.main) main().catch((error) => {
   console.error('NHL game-detail stats publisher failed:', error);
   Deno.exit(1);
 });

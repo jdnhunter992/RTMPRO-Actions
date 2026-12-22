@@ -13,6 +13,16 @@ await write('nbaModel.js', modelSource.replace(alias, "from './nbaTeams.js'"));
 await write('nbaTeams.js', await read(`${app}/src/lib/nbaTeams.js`));
 await write('package.json', '{"type":"module"}');
 for (const name of ['fetchNBAStats', 'fetchNBAInjuries', 'fetchNBAPlayerAdvanced']) {
+  // The browser handlers authenticate Base44 users. Offline alerts use
+  // the shared implementation directly and never invoke the web endpoints.
+  // Keep the old checkout readable while the two repos roll forward.
+  try {
+    const shared = await read(`${app}/base44/shared/nba/${name}.ts`);
+    await write(`${name}.ts`, shared);
+    continue;
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
   const source = await read(`${app}/base44/functions/${name}/entry.ts`);
   if (source.split('Deno.serve(').length !== 2) throw new Error(`${name} handler changed`);
   await write(`${name}.ts`, source.replace('Deno.serve(', 'export default ('));

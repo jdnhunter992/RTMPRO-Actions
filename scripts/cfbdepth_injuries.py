@@ -36,6 +36,44 @@ def fetch(url):
                 raise
             time.sleep(2 ** (attempt + 1))
 
+class NonJsonResponse(ValueError):
+    """A gateway can return HTML with HTTP 200 during an outage."""
+
+
+def fetch_sheet(url):
+    for attempt in range(2):
+        body = fetch(url)
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            if not attempt:
+                time.sleep(2)
+                continue
+            # Do not log upstream response bodies, HTML or redirect URLs.
+            raise NonJsonResponse('CFBDepth returned non-JSON data twice') from None
+        if not isinstance(payload, dict):
+            raise ValueError('Unexpected CFBDepth sheet response')
+        return payload
+
+
+def probe_reports(selected, collect):
+    """Stop a shared non-JSON outage early, but retry isolated team failures."""
+    for team in selected[:2]:
+        try:
+            return team, collect(team)
+        except NonJsonResponse:
+            continue
+        except (ValueError, OSError) as error:
+            print(f"PROBE FAILED {team['slug']}: {type(error).__name__}", flush=True)
+            return None, None
+    if selected:
+        raise RuntimeError(
+            'CFBDepth sheet service returned non-JSON data on all probes. '
+            'Stopping before league refresh. Existing published data remains unchanged.'
+        )
+    return None, None
+
+
 def number(value):
     try:
         n = float(str(value).replace(',', '').strip())
@@ -61,7 +99,7 @@ def parse(payload, team):
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError('Unexpected row format')
-        cells = {k: str(v or '').strip() for k, v in row.items()}
+        cells = {k: str(v if v is not None else '').strip() for k, v in row.items()}
         if cells.get('Col1') == '#:':
             summary = {k: number(cells.get(c)) for k,c in [('reported_count','Col2'),('new_count','Col4'),('impact','Col6'),('impact_average','Col8'),('impact_rank','Col10')]}
         if cells.get('Col1', '').lower() == 'player name':
@@ -173,15 +211,7 @@ def main():
         if not re.fullmatch(r'[A-Za-z0-9_-]+', sheet) or not gid.isdigit():
             raise ValueError('Missing or invalid sheet mapping')
         url = BASE + '/team-pages/api/sheets/' + sheet + '/data?gid=' + gid
-        body = fetch(url)
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as error:
-            preview = re.sub(r'\\s+', ' ', body[:240]).strip()
-            raise ValueError(
-                f'Non-JSON response from CFBDepth sheet API '
-                f'(body_length={len(body)}, first_chars={preview!r}): {error}'
-            ) from error
+        payload = fetch_sheet(url)
         result = parse(payload, team)
         result['source_url'] = url
         result['page_url'] = BASE + '/' + slug + '/injury-status'
@@ -203,22 +233,11 @@ def main():
     registry_slugs = {str(team['slug']).lower() for team in registry}
     teams_by_slug = {slug: team for slug, team in previous_by_slug.items() if slug in registry_slugs}
     errors, refreshed_slugs, stale_slugs = [], set(), set()
-    # Probe one team before fanning out. A changed source response format
-    # otherwise causes 138 identical failed requests (and another 138 retries).
-    probe = selected[0] if selected else None
+    probe, first_result = probe_reports(selected, collect)
     if probe:
-        try:
-            first_result = collect(probe)
-            teams_by_slug[probe['slug'].lower()] = first_result
-            refreshed_slugs.add(probe['slug'].lower())
-            print(f"OK {probe['slug']}: {len(first_result['active'])} active", flush=True)
-        except Exception as error:
-            if 'Non-JSON response from CFBDepth sheet API' in str(error):
-                raise RuntimeError(
-                    f"Shared CFBDepth sheet API failure for {probe['slug']}: {error}. "
-                    "Stopping before requesting every team; existing published data remains unchanged."
-                ) from error
-            print(f"PROBE FAILED {probe['slug']}: {error}; continuing remaining teams", flush=True)
+        teams_by_slug[probe['slug'].lower()] = first_result
+        refreshed_slugs.add(probe['slug'].lower())
+        print(f"OK {probe['slug']}: {len(first_result['active'])} active", flush=True)
     remaining = [team for team in selected if not probe or team['slug'] != probe['slug']]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(args.workers, 8))) as pool:
         futures = {pool.submit(collect, t): t for t in remaining}

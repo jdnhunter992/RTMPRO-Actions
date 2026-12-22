@@ -10,12 +10,12 @@
 5. Successful runs publish a lightweight `data/<league>.json` index and one full event file at `data/events/<league>/<event_id>.json` per game to the `Pikkit-Consensus` branch. The index `detail_path` points to each event file; all timestamps are UTC. The GitHub workflow has no cron schedule; the hourly Base44 trigger dispatches all seven frontend leagues: MLB, NFL, NCAAFB, NBA, NCAAB, WNBA, and NHL.
 
 ## What is collected
-- `/events/all?query_date=YYYY-MM-DD&league_offset=<cursor>`, following the returned `league_offset` until missing; event IDs deduplicated across the chosen dates.
+- `/league/events`, following explicit offsets or probing past full 20-game lists without a cursor; event IDs deduplicated across the chosen dates.
 - `/event/foryou/<id>` per event; parses `community.breakdowns` for moneyline, spread, and total.
-- Each sport index contains event IDs, team names, start times, and a `detail_path`; each event file contains that game’s full splits. The publisher removes expired event files for leagues refreshed on that run.
+- Each sport index contains event IDs, team names, start times, and a `detail_path`; each event file contains that game’s full splits. When a game drops out of a refresh, its last verified detail and capture time stay available within 36 hours of both capture and kickoff. Empty refreshes never wipe a league. A new result for the same event replaces the previous one.
 - Waits a random 5–10 seconds between event detail scrapes to reduce rate limiting. The delay is applied only between events, not after the final event.
 - Each market has home/away or over/under with **bet_pct and money_pct in 0–100 percent units**, bet counts, dollar handles and labels. Additional fields include home/away teams, game UTC time, source, total event wagering and picks.
-- Events from the current **UTC** date by default; use the days input to include more dates. Events with no community consensus data are logged and skipped; they do not block other valid events from publishing.
+- Schedule dates and football weeks use America/New_York with daylight saving by default. A PIKKIT_UTC_OFFSET override selects a fixed offset for both the date and the API request. Capture timestamps remain in UTC. Events with no community consensus data are logged and skipped; they do not block other valid events from publishing.
 
 ## Safety and operations
 - Only the `PIKKIT_AUTH_TOKEN` Actions secret is used; no Playwright, browser credentials, or npm dependencies.
