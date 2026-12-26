@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-26T17:01:51Z",
+  "publisher": "Sharp Tracker",
+  "source_provider": "Juice Reel",
+  "overall_health": "warning",
+  "sports": {
+    "nfl": {
+      "file": "nfl.json",
+      "event_count": 13,
+      "matched_event_count": 13,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 13,
+      "available_markets": 38,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 13,
+        "spread:available": 13,
+        "total:available": 12,
+        "total:insufficient_data": 1
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./nfl.json"
+    },
+    "cfb": {
+      "file": "cfb.json",
+      "event_count": 28,
+      "matched_event_count": 18,
+      "unmatched_event_count": 10,
+      "events_with_available_data": 11,
+      "available_markets": 33,
+      "stale_markets": 21,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 11,
+        "moneyline:stale": 7,
+        "moneyline:unmatched_event": 10,
+        "spread:available": 11,
+        "spread:stale": 7,
+        "spread:unmatched_event": 10,
+        "total:available": 11,
+        "total:stale": 7,
+        "total:unmatched_event": 10
+      },
+      "coverage_pct": 64.29,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./cfb.json"
+    },
+    "ncaab": {
+      "file": "ncaab.json",
+      "event_count": 0,
+      "matched_event_count": 0,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 0,
+      "available_markets": 0,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {},
+      "coverage_pct": 0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./ncaab.json"
+    },
+    "nhl": {
+      "file": "nhl.json",
+      "event_count": 18,
+      "matched_event_count": 18,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 18,
+      "available_markets": 43,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 18,
+        "spread:available": 12,
+        "spread:insufficient_data": 6,
+        "total:available": 13,
+        "total:insufficient_data": 5
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./nhl.json"
+    },
+    "mlb": {
+      "file": "mlb.json",
+      "event_count": 0,
+      "matched_event_count": 0,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 0,
+      "available_markets": 0,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {},
+      "coverage_pct": 0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./mlb.json"
+    },
+    "wnba": {
+      "file": "wnba.json",
+      "event_count": 0,
+      "matched_event_count": 0,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 0,
+      "available_markets": 0,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {},
+      "coverage_pct": 0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./wnba.json"
+    },
+    "nba": {
+      "file": "nba.json",
+      "event_count": 20,
+      "matched_event_count": 20,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 20,
+      "available_markets": 36,
+      "stale_markets": 0,
+      "failed_requests": 2,
+      "market_status_counts": {
+        "moneyline:available": 20,
+        "spread:available": 8,
+        "spread:fetch_error": 1,
+        "spread:not_available": 11,
+        "total:available": 8,
+        "total:fetch_error": 1,
+        "total:not_available": 11
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2026-12-26T17:01:51Z",
+      "relative_path": "./nba.json"
+    }
+  },
+  "diagnostic_count": 12
+}

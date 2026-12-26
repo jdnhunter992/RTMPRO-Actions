@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-12-26T17:01:51Z",
+  "issues": [
+    "unmatched: sport=cfb event_id=997095 away=ARMY home=Virginia Tech",
+    "unmatched: sport=cfb event_id=997132 away=Texas Tech home=Utah",
+    "unmatched: sport=cfb event_id=996942 away=Boise State home=Texas",
+    "unmatched: sport=cfb event_id=996943 away=Iowa home=Tennessee",
+    "unmatched: sport=cfb event_id=996944 away=Indiana home=BYU",
+    "unmatched: sport=cfb event_id=996945 away=Texas Tech home=Miami Florida",
+    "unmatched: sport=cfb event_id=997176 away=Florida home=Nebraska",
+    "unmatched: sport=cfb event_id=997177 away=Tennessee home=Notre Dame",
+    "unmatched: sport=cfb event_id=997152 away=Indiana home=Georgia",
+    "unmatched: sport=cfb event_id=997179 away=Boise State home=Wake Forest",
+    "fetch_error: sport=nba event_id=1028396 market=spread",
+    "fetch_error: sport=nba event_id=1028396 market=total"
+  ]
+}
