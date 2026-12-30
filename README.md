@@ -50,6 +50,20 @@ The publishing helper is `scripts/snapshot_git.py`. Workflows need
 | sharp-odds-ncaaf-publish | `sharpodds-data` |
 | wnba-prop-center-publish | `wnba-prop-center-data` |
 
+### NBA team stats
+
+Base44's **NBA Team Stats — Daily** workflow dispatches `nba-stats-publish.yml`
+at 4:30 a.m. Central. There is no GitHub schedule. The same Base44 run checks
+for a complete file around 10:15 a.m. Central and retries only if needed.
+
+The job uses the existing `MODEL_REPO_READ_TOKEN` to read the pinned NBA V3
+kit and shared NBA calculations from the private RTM-PRO repository. It stages
+one file at `nba-team-stats/v1/latest.json` on `nba-team-stats-data`. This
+file includes all 30 teams and a rolling seven-day set of pregame inputs.
+Game Detail computes the projections locally. Missing nightly releases leave
+the previous snapshot intact. See `models/nba-v3/README.md` in RTM-PRO for
+the input contract, release order and local checks.
+
 ### Reading the JSON
 
 A file in branch `BRANCH` at path `FILE` is publicly accessible at:

@@ -1,7 +1,17 @@
-name: NBA stats
+name: NBA Team Stats
 
+# The clock lives in RTM-PRO/base44/workflows/NBA Team Stats — Daily.jsonc.
 on:
   workflow_dispatch:
+    inputs:
+      source:
+        description: Origin supplied by the Base44 NBA workflow
+        required: true
+        type: string
+      retry:
+        description: Final attempt after the nightly releases
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,8 +22,9 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' && inputs.source == 'base44-nba-team-stats'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Check out the Actions repository
         uses: actions/checkout@v6
@@ -23,24 +34,66 @@ jobs:
           fetch-depth: 1
           path: action
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Check out the private NBA input kit
+        uses: actions/checkout@v6
         with:
-          python-version: "3.12"
+          repository: jdnhunter992/RTM-PRO
+          token: ${{ secrets.MODEL_REPO_READ_TOKEN }}
+          ref: main
+          path: app-model
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /models/nba-v3/
+            /base44/shared/nba/
+            /package.json
 
-      - name: Restore nba-team-stats-data Git snapshot
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install pinned NBA dependencies
+        run: python -m pip install --disable-pip-version-check -r app-model/models/nba-v3/requirements.txt
+
+      - name: Restore the current snapshot for the publication lease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python action/scripts/snapshot_git.py restore --branch 'nba-team-stats-data' --path 'nba-team-stats'
-      - name: Prepare output directory
-        run: mkdir -p data
-      - name: Fetch completed NBA box scores, calculate splits, and publish game JSON
-        env:
-          NBA_STATS_OUTPUT_DIR: ${{ github.workspace }}/data
-          BROWSERLESS_TOKEN: ${{ secrets.BROWSERLESS_TOKEN }}
-        run: python action/action/scripts/publish_nba_stats.py
+        run: python action/scripts/snapshot_git.py restore --branch nba-team-stats-data --path nba-team-stats
 
-      - name: Publish nba-team-stats-data Git snapshot
+      - name: Build and validate one league snapshot
+        id: build
+        env:
+          FINAL_ATTEMPT: ${{ inputs.retry }}
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$FINAL_ATTEMPT" != true ]]; then options+=(--defer-late-release); fi
+          # Build separately from the restored data so a deferred run cannot
+          # accidentally commit the old JSON as a new publication.
+          python action/action/scripts/publish_nba_stats.py "${options[@]}" \
+            --app-model "$GITHUB_WORKSPACE/app-model/models/nba-v3" \
+            --previous "$GITHUB_WORKSPACE/data/nba-team-stats/v1/latest.json" \
+            --output "$GITHUB_WORKSPACE/fresh"
+          if [[ ! -f fresh/nba-team-stats/v1/latest.json ]]; then
+            [[ "$FINAL_ATTEMPT" != true ]] || exit 1
+            echo "NBA releases pending. The previous snapshot is untouched." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir -p data
+          rm -rf data/nba-team-stats
+          mv fresh/nba-team-stats data/nba-team-stats
+          test "$(find data/nba-team-stats -type f)" = "data/nba-team-stats/v1/latest.json"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Replace the NBA data branch with one root commit
+        if: steps.build.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python action/scripts/snapshot_git.py publish --branch 'nba-team-stats-data' --path 'nba-team-stats'
+        run: python action/scripts/snapshot_git.py publish --branch nba-team-stats-data --path nba-team-stats
