@@ -1,77 +1,94 @@
 #!/usr/bin/env python3
-"""Fetch all CFBDepth injury reports; Python 3.10+, no dependencies.
-Run: python3 cfbdepth_injuries.py --out cfbdepth-data
-Optional: --teams usa alabama --workers 4
-Outputs registry.json, injuries.json and injuries.csv. The app consumes the
-league-wide injuries.json snapshot; individual source responses are not published.
-Failed team requests are recorded; last-known team data is retained when available.
+"""Read the CFBDepth team injury pages with Browserless and publish one snapshot.
+
+Requires BROWSERLESS_TOKEN. Run with --out data/cfbdepth --workers 2.
+Optional --teams selects individual team slugs for local diagnostics.
 """
-import argparse, concurrent.futures, csv, datetime as dt, json, pathlib, re, time
-import shutil
-import urllib.request, urllib.error
+import argparse
+import concurrent.futures
+import csv
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
 BASE = 'https://cfbdepth.com'
+BROWSERLESS = 'https://production-sfo.browserless.io/function'
+BROWSER_CODE = pathlib.Path(__file__).with_name('cfbdepth_browserless.mjs').read_text(encoding='utf-8')
+BATCH_SIZE = 4
+
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
-def fetch(url):
-    # CFBDepth intermittently returns 502s during larger refreshes. Retry
-    # transient HTTP failures with bounded backoff before marking a team failed.
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'CFBInjuryCollector/1.0', 'Accept': 'application/json,text/javascript,*/*'})
-            with urllib.request.urlopen(req, timeout=45) as r:
-                return r.read().decode('utf-8-sig')
-        except urllib.error.HTTPError as e:
-            if e.code not in (429, 500, 502, 503, 504) or attempt == 4:
-                raise
-            delay = e.headers.get('Retry-After', '')
-            try:
-                wait = float(delay)
-            except (TypeError, ValueError):
-                wait = 2 ** (attempt + 1)
-            time.sleep(min(60, max(1, wait)))
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == 4:
-                raise
-            time.sleep(2 ** (attempt + 1))
 
-class NonJsonResponse(ValueError):
-    """A gateway can return HTML with HTTP 200 during an outage."""
+class SourceUnavailable(RuntimeError):
+    """A service-wide issue must not fan out to every team or change the published data."""
 
 
-def fetch_sheet(url):
+def browserless(context):
+    token = os.getenv('BROWSERLESS_TOKEN', '').strip()
+    if not token:
+        raise RuntimeError('Configure the BROWSERLESS_TOKEN Actions secret for CFBDepth.')
+    req = urllib.request.Request(
+        BROWSERLESS + '?' + urllib.parse.urlencode({'token': token}),
+        data=json.dumps({'code': BROWSER_CODE, 'context': context}).encode(),
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+    )
     for attempt in range(2):
-        body = fetch(url)
         try:
-            payload = json.loads(body)
-        except json.JSONDecodeError:
-            if not attempt:
-                time.sleep(2)
-                continue
-            # Do not log upstream response bodies, HTML or redirect URLs.
-            raise NonJsonResponse('CFBDepth returned non-JSON data twice') from None
-        if not isinstance(payload, dict):
-            raise ValueError('Unexpected CFBDepth sheet response')
-        return payload
+            with urllib.request.urlopen(req, timeout=55) as response:
+                body = json.load(response)
+            if not isinstance(body, dict) or not isinstance(body.get('data', body), dict):
+                raise ValueError('Unexpected response')
+            return body.get('data', body)
+        except urllib.error.HTTPError as exc:
+            # Never log Browserless URLs, service bodies, or tokens.
+            if exc.code in (400, 401, 402, 403, 404):
+                raise RuntimeError(f'Browserless configuration or authorization failed (HTTP {exc.code}).') from None
+            if exc.code == 429 or attempt:
+                raise SourceUnavailable(f'Browserless unavailable (HTTP {exc.code}).') from None
+        except (OSError, ValueError):
+            if attempt:
+                raise SourceUnavailable('Browserless returned no usable response.') from None
+        time.sleep(3)
 
 
-def probe_reports(selected, collect):
-    """Stop a shared non-JSON outage early, but retry isolated team failures."""
-    for team in selected[:2]:
-        try:
-            return team, collect(team)
-        except NonJsonResponse:
-            continue
-        except (ValueError, OSError) as error:
-            print(f"PROBE FAILED {team['slug']}: {type(error).__name__}", flush=True)
-            return None, None
-    if selected:
-        raise RuntimeError(
-            'CFBDepth sheet service returned non-JSON data on all probes. '
-            'Stopping before league refresh. Existing published data remains unchanged.'
-        )
-    return None, None
+def validate_access(status):
+    if status in (401, 403):
+        raise SourceUnavailable(f'CFBDepth requires verified access (HTTP {status}).')
+    if status == 429:
+        raise SourceUnavailable('CFBDepth requested a pause (HTTP 429).')
+
+
+def read_batch(teams):
+    """A Browserless session can end early. Only advance past identified results."""
+    pending = [{key: team[key] for key in ('slug', 'spreadsheetId', 'injuryReport')} for team in teams]
+    reports = []
+    while pending:
+        batch = browserless({'teams': pending}).get('reports')
+        if not isinstance(batch, list) or not batch or len(batch) > len(pending):
+            raise SourceUnavailable('Browserless returned an invalid report batch.')
+        for expected, report in zip(pending, batch):
+            if not isinstance(report, dict) or report.get('slug') != expected['slug']:
+                raise SourceUnavailable('Browserless returned an unexpected team.')
+            validate_access(report.get('status'))
+            reports.append(report)
+        pending = pending[len(batch):]
+    return reports
+
+
+def read_report(team, report):
+    if report.get('status') != 200 or not isinstance(report.get('payload'), dict):
+        raise ValueError(f"Report unavailable (status {int(report.get('status') or 0)})")
+    result = parse(report['payload'], team)
+    result['page_url'] = result['source_url'] = BASE + '/' + team['slug'] + '/injury-status'
+    return result
 
 
 def number(value):
@@ -144,6 +161,12 @@ def validate_registry(value):
     invalid = [i for i, team in enumerate(value) if not isinstance(team, dict) or any(not team.get(k) for k in required)]
     if invalid:
         raise ValueError(f'Team registry entries are missing required fields (first invalid index: {invalid[0]})')
+    if any(
+        not isinstance(team['slug'], str) or not re.fullmatch(r'[a-z0-9-]+', team['slug'])
+        or not re.fullmatch(r'[A-Za-z0-9_-]+', str(team['spreadsheetId']))
+        or not str(team['injuryReport']).isdigit() for team in value
+    ) or len({team['slug'] for team in value}) != len(value):
+        raise ValueError('Team registry contains duplicate or invalid mappings')
     return value
 
 def parse_registry(text):
@@ -169,23 +192,112 @@ def parse_registry(text):
             continue
     raise ValueError('Unrecognized CFBDepth team registry format')
 
-def load_registry(out):
-    registry_path = out / 'registry.json'
-    live_error = None
-    try:
-        registry = parse_registry(fetch(BASE + '/team-pages/team-config.js?v=1'))
-        write(registry_path, registry)
-        print(f'Loaded live team registry: {len(registry)} teams', flush=True)
-        return registry
-    except Exception as error:
-        live_error = error
+def cached_registry(out):
+    registry = validate_registry(json.loads((out / 'registry.json').read_text(encoding='utf-8')))
+    if len(registry) < 100:
+        raise ValueError('Incomplete cached team registry')
+    return registry
 
+
+def load_registry(out, previous_count):
     try:
-        registry = validate_registry(json.loads(registry_path.read_text(encoding='utf-8')))
-        print(f'WARNING: using checked-in team registry ({len(registry)} teams); live registry unavailable: {live_error}', flush=True)
+        response = browserless({'registry': True})
+        validate_access(response.get('status'))
+        text = response.get('text')
+        if response.get('status') != 200 or not isinstance(text, str):
+            raise ValueError('Team registry unavailable')
+        teams = parse_registry(text)
+        if len(teams) < max(100, previous_count):
+            raise ValueError('Incomplete team registry')
+        return teams
+    except ValueError:
+        print('::warning::Using the previous team registry. Live registry was incomplete.')
+        registry = cached_registry(out)
+        if len(registry) < previous_count:
+            raise ValueError('Cached team registry would drop reported schools')
         return registry
-    except Exception as cache_error:
-        raise ValueError(f'Could not load live team registry ({live_error}); no valid cached registry ({cache_error})') from live_error
+
+
+def previous_reports(out):
+    path = out / 'injuries.json'
+    if not path.is_file():
+        return {}, False
+    prior = json.loads(path.read_text(encoding='utf-8'))
+    teams = prior.get('teams', [])
+    reports = {t['team_slug']: t for t in teams
+               if isinstance(t, dict) and t.get('team_slug') and t.get('fetched_at')
+               and isinstance(t.get('active'), list) and isinstance(t.get('cleared_history'), list)}
+    complete = (prior.get('complete') is True and len(reports) == len(teams)
+                and len(reports) == prior.get('registry_team_count', len(teams)))
+    return reports, complete
+
+
+def refresh(selected, workers):
+    fresh, failed = {}, {}
+
+    def record(team, report):
+        slug = team['slug']
+        try:
+            fresh[slug] = read_report(team, report)
+            failed.pop(slug, None)
+            print(f"OK {slug}: {len(fresh[slug]['active'])} active", flush=True)
+        except ValueError as exc:
+            failed[slug] = str(exc)
+            print(f'Unavailable {slug}: {exc}', flush=True)
+
+    # Confirm a real report before scheduling any large batch. Stop immediately
+    # on access denials, but a malformed report may be specific to one school.
+    for team in selected[:2]:
+        record(team, read_batch([team])[0])
+        if fresh:
+            break
+    if not fresh:
+        raise SourceUnavailable('CFBDepth returned no usable reports on the initial probes.')
+
+    remaining = [t for t in selected if t['slug'] not in fresh and t['slug'] not in failed]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        def collect(teams):
+            chunks = [teams[i:i+BATCH_SIZE] for i in range(0, len(teams), BATCH_SIZE)]
+            # Limit in-flight work to one round. A blocked response cancels all later rounds.
+            for i in range(0, len(chunks), workers):
+                group = chunks[i:i+workers]
+                for chunk, reports in zip(group, pool.map(read_batch, group)):
+                    for team, report in zip(chunk, reports):
+                        record(team, report)
+
+        collect(remaining)
+        if failed:
+            print(f'Retrying {len(failed)} unavailable reports after the first pass', flush=True)
+            time.sleep(5)
+            collect([team for team in selected if team['slug'] in failed])
+    return fresh, failed
+
+
+def build_snapshot(registry, selected, prior, workers):
+    fresh, failed = refresh(selected, workers)
+    slugs = {team['slug'] for team in registry}
+    reports = {slug: team for slug, team in prior.items() if slug in slugs}
+    reports.update(fresh)
+    errors = []
+    for slug, error in sorted(failed.items()):
+        errors.append({'team_slug': slug, 'error': error, 'using_last_known_data': slug in prior})
+        if slug in prior:
+            reports[slug] = {**prior[slug], 'data_stale': True, 'last_fetch_error': error}
+    complete = slugs == reports.keys()
+    if len(selected) == len(registry):
+        if not complete:
+            raise ValueError(f'Missing {len(slugs - reports.keys())} CFBDepth reports. Refusing an incomplete snapshot.')
+        # Accept isolated stale rows only with a full, individually timestamped
+        # snapshot. At least seven eighths of a full league must be fresh.
+        if len(failed) > len(registry) // 8:
+            raise SourceUnavailable(f'Widespread CFBDepth failure ({len(failed)}/{len(registry)} reports).')
+    if errors:
+        print(f'::warning::{len(errors)} CFBDepth reports could not be refreshed. Retained reports keep their original timestamps.')
+    return dict(fetched_at=now(), complete=complete, registry_team_count=len(registry),
+                requested_teams=len(selected), successful_teams=len(fresh), refreshed_teams=len(fresh),
+                stale_teams=sum(bool(t.get('data_stale')) for t in reports.values()),
+                errors=errors, teams=sorted(reports.values(), key=lambda t: t['team_slug']))
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -193,103 +305,35 @@ def main():
     ap.add_argument('--teams', nargs='+', help='Team slugs; default all teams')
     ap.add_argument('--workers', type=int, default=2)
     args = ap.parse_args()
-    out = pathlib.Path(args.out); out.mkdir(parents=True, exist_ok=True)
-    legacy_raw = out / 'raw'
-    if legacy_raw.exists():
-        shutil.rmtree(legacy_raw)
-    registry = load_registry(out)
-    if args.teams:
-        unknown = set(args.teams) - {t['slug'] for t in registry}
-        if unknown:
-            ap.error('Unknown team slugs: ' + ', '.join(sorted(unknown)))
-    selected = [t for t in registry if not args.teams or t['slug'] in args.teams]
-    def collect(team):
-        slug = team['slug']
-        if not re.fullmatch(r'[a-z0-9-]+', slug):
-            raise ValueError('Invalid team slug')
-        sheet, gid = team.get('spreadsheetId', ''), str(team.get('injuryReport', ''))
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', sheet) or not gid.isdigit():
-            raise ValueError('Missing or invalid sheet mapping')
-        url = BASE + '/team-pages/api/sheets/' + sheet + '/data?gid=' + gid
-        payload = fetch_sheet(url)
-        result = parse(payload, team)
-        result['source_url'] = url
-        result['page_url'] = BASE + '/' + slug + '/injury-status'
-        return result
-    # Keep the last published snapshot available so one team outage cannot erase
-    # that team's data or make the complete league file unusable.
-    previous_by_slug = {}
-    previous_path = out / 'injuries.json'
+    out = pathlib.Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    prior, prior_complete = previous_reports(out)
+    registry = None
     try:
-        previous_payload = json.loads(previous_path.read_text(encoding='utf-8'))
-        previous_by_slug = {
-            str(team.get('team_slug') or '').lower(): team
-            for team in previous_payload.get('teams', [])
-            if isinstance(team, dict) and team.get('team_slug')
-        }
-    except (OSError, json.JSONDecodeError, AttributeError):
-        pass
-
-    registry_slugs = {str(team['slug']).lower() for team in registry}
-    teams_by_slug = {slug: team for slug, team in previous_by_slug.items() if slug in registry_slugs}
-    errors, refreshed_slugs, stale_slugs = [], set(), set()
-    probe, first_result = probe_reports(selected, collect)
-    if probe:
-        teams_by_slug[probe['slug'].lower()] = first_result
-        refreshed_slugs.add(probe['slug'].lower())
-        print(f"OK {probe['slug']}: {len(first_result['active'])} active", flush=True)
-    remaining = [team for team in selected if not probe or team['slug'] != probe['slug']]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(args.workers, 8))) as pool:
-        futures = {pool.submit(collect, t): t for t in remaining}
-        for future in concurrent.futures.as_completed(futures):
-            t = futures[future]
-            try:
-                result = future.result()
-                teams_by_slug[t['slug'].lower()] = result
-                refreshed_slugs.add(t['slug'].lower())
-                print(f"OK {t['slug']}: {len(result['active'])} active, {len(result['cleared_history'])} cleared", flush=True)
-            except Exception as e:
-                slug = t['slug'].lower()
-                has_previous = slug in teams_by_slug
-                errors.append({'team_slug': t['slug'], 'error': str(e), 'using_last_known_data': has_previous})
-                if has_previous:
-                    teams_by_slug[slug] = {
-                        **teams_by_slug[slug],
-                        'data_stale': True,
-                        'last_fetch_error': str(e),
-                    }
-                    stale_slugs.add(slug)
-                    print(f"STALE {t['slug']}: retaining last published report after fetch error: {e}", flush=True)
-                else:
-                    print(f"ERROR {t['slug']}: {e}; no prior report is available", flush=True)
-    # Give transiently failing team endpoints one additional pass, without
-    # discarding successful results or weakening league-wide validation.
-    if errors:
-        initial_errors = errors
-        errors = []
-        failed_by_slug = {item['team_slug']: item for item in initial_errors}
-        print(f"Retrying {len(failed_by_slug)} failed team reports after initial pass", flush=True)
-        time.sleep(5)
-        for slug in failed_by_slug:
-            team = next((item for item in selected if item['slug'] == slug), None)
-            if team is None:
-                continue
-            try:
-                result = collect(team)
-                teams_by_slug[slug.lower()] = result
-                refreshed_slugs.add(slug.lower())
-                stale_slugs.discard(slug.lower())
-                print(f"RETRY OK {slug}: {len(result['active'])} active", flush=True)
-            except Exception as error:
-                has_previous = slug.lower() in teams_by_slug
-                errors.append({'team_slug': slug, 'error': str(error), 'using_last_known_data': has_previous})
-                print(f"RETRY FAILED {slug}: {error}", flush=True)
-    teams = sorted(teams_by_slug.values(), key=lambda team: str(team.get('team_slug') or ''))
-    coverage_complete = registry_slugs.issubset(teams_by_slug.keys())
-    result = dict(fetched_at=now(), complete=coverage_complete, registry_team_count=len(registry),
-                  requested_teams=len(selected), successful_teams=len(refreshed_slugs),
-                  refreshed_teams=len(refreshed_slugs), stale_teams=len(stale_slugs),
-                  errors=errors, teams=teams)
+        registry = load_registry(out, len(prior) if prior_complete else 0)
+        slugs = {team['slug'] for team in registry}
+        if args.teams and set(args.teams) - slugs:
+            ap.error('Unknown team slugs: ' + ', '.join(sorted(set(args.teams) - slugs)))
+        selected = [team for team in registry if not args.teams or team['slug'] in args.teams]
+        result = build_snapshot(registry, selected, prior, max(1, min(args.workers, 2)))
+    except SourceUnavailable as exc:
+        if not os.getenv('GITHUB_OUTPUT') or args.teams or not prior_complete:
+            raise
+        # A denied registry must not trigger more requests, even for cached team URLs.
+        if registry is None:
+            registry = cached_registry(out)
+        if {team['slug'] for team in registry} != prior.keys():
+            raise
+        message = f'{exc} No new CFBDepth data. Keeping the previous complete snapshot.'
+        print('::warning::' + message, flush=True)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('ready=false', file=output)
+        if os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                print('**CFBDepth refresh deferred** — ' + message, file=summary)
+        return 0
+    write(out / 'registry.json', registry)
+    teams = result['teams']
     write(out / 'injuries.json', result)
     fields = ['team_slug','team_name','section','player','status','position','is_new','rating','impact','update_date','notes','lw_raw','injury_type','confirmed','return_timeframe','original_injury_date','projected_return']
     with (out / 'injuries.csv').open('w', newline='', encoding='utf-8') as f:
@@ -298,13 +342,12 @@ def main():
             for section in ['active','cleared_history']:
                 for r in t[section]:
                     writer.writerow(dict(r, team_slug=t['team_slug'], team_name=t['team_name'], section=section))
-    print(f"Finished: refreshed {len(refreshed_slugs)}/{len(selected)} requested teams; "
-          f"published coverage {len(teams)}/{len(registry)} teams; "
-          f"{sum(len(t.get('active', [])) for t in teams)} active rows; "
-          f"{len(errors)} errors ({len(stale_slugs)} using last-known data)")
-    # Individual team failures are diagnostic, not workflow-fatal. Global setup,
-    # registry, or serialization errors still raise and fail the workflow.
+    print(f"CFBDepth: {result['refreshed_teams']}/{len(selected)} refreshed, {len(teams)} reports available.")
+    if os.getenv('GITHUB_OUTPUT') and not args.teams:
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('ready=true', file=output)
     return 0
+
 
 if __name__ == '__main__':
     raise SystemExit(main())

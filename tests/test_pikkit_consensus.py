@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from scripts import collect
 from scripts.stage_pikkit_consensus import stage
@@ -103,3 +104,65 @@ class SnapshotTests(unittest.TestCase):
         (self.new / 'events/nba/one.json').write_text('{"complete":false}')
         with self.assertRaises(ValueError):
             stage(self.new, self.old)
+
+
+class RecoverEventTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.old = Path(folder.name)/'old'
+        self.new = Path(folder.name)/'new'
+        self.now = dt.datetime.now(dt.timezone.utc)
+        self.start = (self.now + dt.timedelta(hours=3)).isoformat()
+        self.listing = dict(start_time=self.start, event_info={
+            'league':{'short':'NCAAM'}, 'away':{'full':'Team A'}, 'home':{'full':'Team B'},
+        })
+        side = dict(bet_pct=.5, handle_pct=.5, bets=1, handle=10)
+        self.good = {'community':{'breakdowns':{'spread':{'away':side, 'home':side}}}}
+        self.error = collect.TransientSourceError('HTTP 503')
+
+    def collect_slate(self, replies):
+        args = ['collect.py', '--out', str(self.new), '--previous', str(self.old),
+                '--leagues','NCAAB', '--delay','0','--event-delay-min','0','--event-delay-max','0']
+        events = {'a':self.listing, 'b':self.listing}
+        with patch.dict('os.environ', {'PIKKIT_AUTH_TOKEN':'fixture'}), patch('sys.argv',args), \
+                patch.object(collect,'discover_league',return_value=(events, 1)), \
+                patch.object(collect,'fetch_json',side_effect=replies) as request:
+            self.assertEqual(collect.main(), 0)
+            return [call.args[0].split('/')[-1] for call in request.call_args_list]
+
+    def test_only_transient_service_errors_are_eligible(self):
+        for status, transient in [(503,True), (401,False), (403,False), (429,False), (404,False)]:
+            with self.subTest(status=status), patch.object(collect,'urlopen',
+                    side_effect=HTTPError('fixture', status, 'error', {}, None)):
+                with self.assertRaises(RuntimeError) as ctx:
+                    collect.fetch_json('/event','fixture',attempts=1)
+                self.assertEqual(isinstance(ctx.exception, collect.TransientSourceError), transient)
+
+    def test_isolated_retry_does_not_repeat_good_events(self):
+        self.assertEqual(self.collect_slate([self.error,self.good,self.good]), ['a','b','a'])
+        self.assertEqual(json.loads((self.new/'ncaab.json').read_text())['events_count'], 2)
+
+    def test_exact_cached_event_retains_original_timestamp_and_content(self):
+        self.collect_slate([self.good,self.good])
+        stage(self.new,self.old)
+        saved = self.old/'events/ncaab/a.json'
+        before = saved.read_bytes()
+        self.assertEqual(self.collect_slate([self.error,self.good,self.error]), ['a','b','a'])
+        stage(self.new,self.old)
+        self.assertEqual(saved.read_bytes(),before)
+        self.assertEqual(json.loads((self.old/'ncaab.json').read_text())['events_count'], 2)
+        self.assertIsNone(collect.prior_event(self.old, 'a', self.listing, self.now+dt.timedelta(hours=40)))
+        wrong = {**self.listing, 'start_time': (self.now+dt.timedelta(hours=1)).isoformat()}
+        self.assertIsNone(collect.prior_event(self.old, 'a', wrong, self.now+dt.timedelta(minutes=3)))
+        wrong = {**self.listing, 'event_info':{**self.listing['event_info'], 'home':{'full':'Other'}}}
+        self.assertIsNone(collect.prior_event(self.old, 'a', wrong, self.now+dt.timedelta(minutes=3)))
+
+    def test_no_silent_loss_or_bad_data(self):
+        with self.assertRaisesRegex(RuntimeError, 'No recent verified'):
+            self.collect_slate([self.error,self.good,self.error])
+        with self.assertRaisesRegex(RuntimeError, 'Widespread'):
+            self.collect_slate([self.error,self.error])
+        with self.assertRaises(ValueError):
+            self.collect_slate([{'community':{'breakdowns':{'spread':{'home':{}}}}}, self.good])
+        self.assertFalse(self.new.exists())

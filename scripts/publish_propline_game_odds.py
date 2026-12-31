@@ -7,15 +7,18 @@ Design:
 - Append changed bulk quotes to each saved game cache every 10 minutes.
 The saved observations become the line-movement history used by the existing overlay.
 """
-import json, os, re, time, urllib.error, urllib.request, unicodedata
+import json, os, re, time, unicodedata
 from collections import defaultdict
 from datetime import datetime, timezone, timedelta
-from email.utils import parsedate_to_datetime
-from math import ceil
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+
+if __package__:
+    from .propline_http import request_json, run_publisher
+else:
+    from propline_http import request_json, run_publisher
 
 API = 'https://api.prop-line.com/v1'
 MARKETS = 'h2h,spreads,totals'
@@ -43,68 +46,6 @@ def norm(v):
 
 def slug(v):
     return re.sub(r'[^a-z0-9]+', '-', norm(v)).strip('-') or 'unknown'
-
-
-def quota_number(headers, name):
-    value = (headers.get(name) or "").strip()
-    return int(value) if re.fullmatch(r"[0-9]{1,12}", value) else None
-
-
-def retry_wait(headers, now):
-    raw = (headers.get("Retry-After") or "").strip()
-    wait = 2 if not raw else quota_number(headers, "Retry-After")
-    if wait is None:
-        try:
-            wait = ceil(parsedate_to_datetime(raw).timestamp() - now)
-        except (TypeError, ValueError, OverflowError, OSError):
-            return None
-    if quota_number(headers, "X-Daily-Remaining") == 0:
-        reset = quota_number(headers, "X-Daily-Reset")
-        if not reset or reset <= now:
-            return None
-        wait = max(wait, ceil(reset - now))
-    return max(1, wait)
-
-
-def request_json(url, key, timeout=60, retries=2, clocks=None, *, sport, deadline):
-    for attempt in range(retries + 1):
-        started = time.monotonic()
-        left = deadline - started
-        if left < 1:
-            raise RuntimeError(f"PropLine {sport}: capture budget exhausted before request")
-        print(f"PropLine {sport}: request {attempt + 1}/{retries + 1}", flush=True)
-        try:
-            req = urllib.request.Request(url, headers={'X-API-Key': key, 'Accept': 'application/json'})
-            with urllib.request.urlopen(req, timeout=min(timeout, left)) as res:
-                captured = iso_now()
-                data = json.load(res)
-                if clocks is not None:
-                    clocks.update(captured_at=captured, observed_at=iso_now())
-                remaining = quota_number(res.headers, "X-Daily-Remaining")
-                print(f"PropLine {sport}: HTTP {res.status} elapsed={time.monotonic()-started:.1f}s daily_remaining={remaining}", flush=True)
-                return data
-        except urllib.error.HTTPError as exc:
-            remaining = quota_number(exc.headers, "X-Daily-Remaining")
-            print(f"PropLine {sport}: HTTP {exc.code} elapsed={time.monotonic()-started:.1f}s daily_remaining={remaining}", flush=True)
-            if exc.code in (400, 404, 409, 422):
-                return None
-            if exc.code == 429:
-                wait = retry_wait(exc.headers, time.time())
-                if wait is None or wait + 1 >= deadline - time.monotonic() or attempt >= retries:
-                    raise RuntimeError(f"PropLine {sport}: HTTP 429; deferring (retry_after={wait}s)") from None
-            else:
-                if attempt >= retries:
-                    raise
-                wait = 2
-        except (urllib.error.URLError, TimeoutError) as exc:
-            print(f"PropLine {sport}: {type(exc).__name__} elapsed={time.monotonic()-started:.1f}s", flush=True)
-            if attempt >= retries:
-                raise
-            wait = 2
-        if wait + 1 >= deadline - time.monotonic():
-            raise RuntimeError(f"PropLine {sport}: capture budget exhausted before retry")
-        print(f"PropLine {sport}: retry_wait={wait}s", flush=True)
-        time.sleep(wait)
 
 
 def fetch_current(provider, key, clocks=None, *, deadline):
@@ -843,4 +784,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    run_publisher(main, Path('data/game-card-odds/v2/latest.json'))

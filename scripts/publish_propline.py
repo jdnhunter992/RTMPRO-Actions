@@ -6,6 +6,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from datetime import datetime, timezone
 
+if __package__:
+ from .propline_http import QuotaDelay, request_json, run_publisher
+else:
+ from propline_http import QuotaDelay, request_json, run_publisher
+
 API='https://api.prop-line.com/v1'
 OPENING_WINDOW_DAYS=14
 SPORTS={
@@ -35,36 +40,17 @@ def fetch(sport,key):
  from urllib.parse import urlencode
  provider,markets=SPORTS[sport]
  url=f'{API}/sports/{provider}/odds?'+urlencode({'markets':','.join(markets.split())})
- for attempt in range(2):
-  try:
-   req=urllib.request.Request(url,headers={'X-API-Key':key,'Accept':'application/json'})
-   with urllib.request.urlopen(req,timeout=65) as res: body=json.load(res)
-   if isinstance(body,list): return body
-   if isinstance(body,dict) and isinstance(body.get('events'),list): return body['events']
-   raise ValueError(f'{sport}: unexpected PropLine response shape')
-  except (urllib.error.URLError,TimeoutError) as e:
-   if attempt: raise
-   time.sleep(3)
- raise RuntimeError('unreachable')
+ body=request_json(url,key,timeout=65,retries=1,sport=provider)
+ if isinstance(body,list): return body
+ if isinstance(body,dict) and isinstance(body.get('events'),list): return body['events']
+ raise ValueError(f'{sport}: unexpected PropLine response shape')
+
 def fetch_closing(sport,event_id,key):
  from urllib.parse import urlencode
  provider,markets=SPORTS[sport]
  url=f'{API}/sports/{provider}/events/{event_id}/odds/closing?'+urlencode({
    'markets':','.join(markets.split()),'opening_window':OPENING_WINDOW_DAYS})
- for attempt in range(2):
-  try:
-   req=urllib.request.Request(url,headers={'X-API-Key':key,'Accept':'application/json'})
-   with urllib.request.urlopen(req,timeout=45) as res: return json.load(res)
-  except urllib.error.HTTPError as e:
-   # Opening history is enrichment only. Never destroy the live-odds publish
-   # because one event has no history yet or PropLine temporarily rejects it.
-   if e.code in (400,404,409,422): return None
-   if attempt: raise
-   time.sleep(2)
-  except (urllib.error.URLError,TimeoutError):
-   if attempt: raise
-   time.sleep(2)
- return None
+ return request_json(url,key,timeout=45,retries=1,sport=provider,history=True)
 
 def norm(v):
  return unicodedata.normalize('NFKD',str(v or '')).encode('ascii','ignore').decode().lower().strip()
@@ -804,6 +790,9 @@ def build_sport(sport,events,root,stamp,key,roster_index=None):
   if sport in OPENING_SPORTS:
    try:
     open_idx=opening_index(fetch_closing(sport,eid,key))
+   except QuotaDelay:
+    # A key-wide limit also blocks subsequent bulk calls. Stop this generation.
+    raise
    except Exception as exc:
     print(f'{sport} event {eid}: opening-line enrichment skipped: {exc}',flush=True)
   for book in ev.get('bookmakers') or []:
@@ -1152,4 +1141,5 @@ def main():
  for legacy in (out/'versions',out/'player-lists'):
   if legacy.exists(): shutil.rmtree(legacy)
  print('Published',stamp,flush=True)
-if __name__=='__main__':main()
+if __name__=='__main__':
+ run_publisher(main,Path(os.environ['PROPLINE_OUTPUT_DIR'])/'manifest.json')

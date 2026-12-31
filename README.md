@@ -154,6 +154,26 @@ Publisher data-source credentials remain unchanged, including `PROPLINE_API_KEY`
 publisher-specific source secrets. R2 credentials are no longer consumed by
 the 20 converted publisher workflows.
 
+## Deferred refreshes
+
+The PropLine game and player publishers request gzip to reduce daily bandwidth.
+Both use `PROPLINE_API_KEY` and share only the cooldown expiry through GitHub
+Actions cache. Short throttles retry within the capture window. For a long 429
+with an existing snapshot, the run summary shows the retry time in UTC and
+publication is skipped. No opening alerts or model dispatches use that stale
+capture. A history-only limit skips the affected closing-line lookup.
+
+CFBDepth uses the existing `BROWSERLESS_TOKEN` for the public team registry
+and injury pages. A denial or service-wide failure stops collection. With a
+complete prior snapshot, the job posts a warning in the summary and leaves
+the data branch unchanged. Persistent access denials require approved access
+from CFBDepth. Invalid Browserless credentials fail the job.
+
+A full injury refresh needs a report for every school and at least seven
+eighths of reports freshly collected. Retained teams keep their original
+`fetched_at` and are flagged `data_stale`. Check `refreshed_teams`,
+`stale_teams` and `errors` in `injuries.json` for individual failures.
+
 ## Opening-market agent notifications
 
 The existing PropLine game-odds workflow compares its newly validated

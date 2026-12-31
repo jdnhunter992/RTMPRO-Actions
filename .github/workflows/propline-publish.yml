@@ -31,13 +31,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python action/scripts/snapshot_git.py restore --branch 'propline-player-odds-data' --path 'Player Odds' --path 'Player Lists' --path 'manifest.json' --path 'team-rosters'
+
+      # Both publishers use the same key. Cache only a server-requested reset time.
+      - name: Check for a shared PropLine cooldown
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/propline-cooldown
+          key: propline-cooldown-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: propline-cooldown-v1-
+
       - name: Fetch and build complete JSON generation
+        id: capture
         env:
           PROPLINE_API_KEY: ${{ secrets.PROPLINE_API_KEY }}
           PROPLINE_OUTPUT_DIR: ${{ github.workspace }}/data
         run: python3 action/scripts/publish_propline.py
 
+      - name: Share a new PropLine reset time
+        if: steps.capture.outputs.save_cooldown == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/propline-cooldown
+          key: propline-cooldown-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Publish propline-player-odds-data Git snapshot
+        if: steps.capture.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python action/scripts/snapshot_git.py publish --branch 'propline-player-odds-data' --path 'Player Odds' --path 'Player Lists' --path 'manifest.json' --path 'team-rosters'

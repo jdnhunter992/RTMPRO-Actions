@@ -41,14 +41,34 @@ jobs:
             cp -a data/game-odds "$output_dir/game-odds"
           fi
 
-      - name: Build and validate a complete replacement
+      # Both publishers use the same key. Cache only a server-requested reset time.
+      - name: Check for a shared PropLine cooldown
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/propline-cooldown
+          key: propline-cooldown-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: propline-cooldown-v1-
+
+      - name: Build a complete replacement
+        id: capture
         env:
           PROPLINE_API_KEY: ${{ secrets.PROPLINE_API_KEY }}
           OPENING_CBB_MODEL_ENABLED: ${{ vars.OPENING_CBB_MODEL_ENABLED }}
           PROPLINE_OUTPUT_DIR: ${{ runner.temp }}/propline-game-odds-output
+        run: python3 action/scripts/publish_propline_game_odds.py
+
+      - name: Share a new PropLine reset time
+        if: steps.capture.outputs.save_cooldown == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/propline-cooldown
+          key: propline-cooldown-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Validate the fresh game and dashboard feeds
+        id: validate
+        if: steps.capture.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          python3 action/scripts/publish_propline_game_odds.py
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -73,6 +93,7 @@ jobs:
           PY
 
       - name: Detect newly observed upcoming main markets
+        if: steps.validate.outcome == 'success'
         continue-on-error: true
         env:
           OPENING_MARKET_SPORTS: ${{ vars.OPENING_MARKET_SPORTS || 'ncaab' }}
@@ -91,7 +112,7 @@ jobs:
             --sports "$OPENING_MARKET_SPORTS"
 
       - name: Validate the opening state before archival
-        if: ${{ vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
+        if: ${{ steps.validate.outcome == 'success' && vars.OPENING_CBB_MODEL_ENABLED == 'true' }}
         id: verify_cbb_archive
         run: |
           PYTHONPATH=action/scripts python3 - <<'PY'
@@ -115,6 +136,7 @@ jobs:
           overwrite: true
 
       - name: Publish validated odds to dedicated Git branch
+        if: steps.validate.outcome == 'success'
         working-directory: data
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,6 +186,7 @@ jobs:
         run: python3 action/scripts/dispatch_cbb_poll.py --state data/opening-market-alerts/v1/state.json
 
       - name: Dispatch opening-market alerts after successful publication
+        if: steps.validate.outcome == 'success'
         working-directory: data
         continue-on-error: true
         env:
@@ -185,7 +208,7 @@ jobs:
           fi
 
       - name: Dispatch new NBA markets to model analysis
-        if: ${{ vars.OPENING_MODEL_DISPATCH_ENABLED == 'true' }}
+        if: ${{ steps.validate.outcome == 'success' && vars.OPENING_MODEL_DISPATCH_ENABLED == 'true' }}
         working-directory: data
         continue-on-error: true
         env:

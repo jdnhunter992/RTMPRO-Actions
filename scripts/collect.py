@@ -13,6 +13,11 @@ from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
+if __package__:
+    from .stage_pikkit_consensus import RETENTION, checked_detail, timestamp
+else:
+    from stage_pikkit_consensus import RETENTION, checked_detail, timestamp
+
 BASE = 'https://prod-website.pikkit.app'
 MARKETS = {'moneyline': ('home', 'away'), 'spread': ('home', 'away'), 'total': ('over', 'under')}
 SPORT_DAY_WINDOWS = {'MLB': 1, 'NBA': 1, 'NCAAB': 1, 'WNBA': 1, 'NHL': 1}
@@ -43,6 +48,10 @@ class NoCommunityData(Exception):
     pass
 
 
+class TransientSourceError(RuntimeError):
+    """Only transport outages can use a verified event from the previous snapshot."""
+
+
 def fetch_json(path, token, attempts=4):
     url = BASE + path
     req = Request(url, headers={'Authorization': token, 'Accept': 'application/json', 'Origin': 'https://app.pikkit.com', 'User-Agent': 'SportsEdgeAI-consensus-collector/1.0'})
@@ -53,13 +62,16 @@ def fetch_json(path, token, attempts=4):
         except HTTPError as exc:
             if exc.code in (401, 403):
                 raise RuntimeError(f'Authentication/access denied (HTTP {exc.code}) on {path}') from None
-            if exc.code not in (429, 500, 502, 503, 504) or n == attempts - 1:
+            retry_after = (exc.headers or {}).get('Retry-After', '')
+            if exc.code not in (429, 500, 502, 503, 504) or (retry_after.isdigit() and int(retry_after) > 45):
                 raise RuntimeError(f'HTTP {exc.code} on {path}') from None
-            retry_after = exc.headers.get('Retry-After', '')
-            delay = min(45, int(retry_after)) if retry_after.isdigit() else min(30, 2 ** n + random.random())
+            if n == attempts - 1:
+                error = RuntimeError if exc.code == 429 else TransientSourceError
+                raise error(f'HTTP {exc.code} on {path}') from None
+            delay = int(retry_after) if retry_after.isdigit() else min(30, 2 ** n + random.random())
         except (URLError, TimeoutError) as exc:
             if n == attempts - 1:
-                raise RuntimeError(f'Network error on {path}: {type(exc).__name__}') from None
+                raise TransientSourceError(f'Network error on {path}: {type(exc).__name__}') from None
             delay = min(30, 2 ** n + random.random())
         time.sleep(delay)
     raise RuntimeError('Request failed')
@@ -198,6 +210,33 @@ def extract(event_id, listing, payload, timestamp):
     }
 
 
+def prior_event(root, event_id, listing, now):
+    """Re-use only the same indexed matchup within the staging retention window."""
+    info = listing.get('event_info') or {}
+    league = canonical_league_code((info.get('league') or {}).get('short'))
+    if not root or league not in DEFAULT_LEAGUES:
+        return None
+    slug = league.lower()
+    try:
+        index = json.loads((root / f'{slug}.json').read_text())
+        if index.get('complete') is not True or index.get('league') != league:
+            return None
+        row = next(r for r in index['events'] if r.get('event_id') == event_id)
+        game = json.loads(checked_detail(root, slug, row).read_text())
+        capture, start = timestamp(game['captured_at']), timestamp(game['start_time'])
+        if (not capture or not start or capture > now or min(start, capture) < now - RETENTION
+                or capture != timestamp(row['captured_at']) or start != timestamp(row['start_time'])
+                or start != timestamp(listing.get('start_time'))):
+            return None
+        for side in ('away', 'home'):
+            name = (info.get(side) or {}).get('full')
+            if name and name != game.get(side):
+                return None
+        return game
+    except (OSError, ValueError, StopIteration, KeyError, TypeError, AttributeError):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--start-date', default=os.getenv('START_DATE'))
@@ -205,6 +244,7 @@ def main():
                         help='Date window for non-football leagues; football uses its selected week')
     parser.add_argument('--leagues', default=os.getenv('LEAGUES', 'all'), help='all or comma-separated league codes e.g. NCAAB,NCAAFB,MLB,NBA,NFL,NHL (NCAAB is always included and sent to Pikkit as NCAAM)')
     parser.add_argument('--out', default='data')
+    parser.add_argument('--previous', type=Path, help='Restored consensus snapshot for an isolated transport failure')
     parser.add_argument('--nfl-week', type=int, default=int(os.environ['NFL_WEEK']) if os.environ.get('NFL_WEEK') else None)
     parser.add_argument('--ncaafb-week', type=int, default=int(os.environ['NCAAFB_WEEK']) if os.environ.get('NCAAFB_WEEK') else None)
     parser.add_argument('--utc-offset', type=int, default=os.getenv('PIKKIT_UTC_OFFSET'))
@@ -258,26 +298,49 @@ def main():
         print('No events discovered for selected leagues; not overwriting feeds', file=sys.stderr)
         return 1
     by_league = {}
-    errors = []
+    retry = {}
+
+    def collect_event(event_id, listing):
+        payload = fetch_json(f'/event/foryou/{event_id}', token)
+        result = extract(event_id, listing, payload, captured_at)
+        by_league.setdefault(result['league'] or 'UNKNOWN', []).append(result)
+
     for count, (event_id, listing) in enumerate(selected.items(), 1):
         try:
-            payload = fetch_json(f'/event/foryou/{event_id}', token)
-            result = extract(event_id, listing, payload, captured_at)
-            by_league.setdefault(result['league'] or 'UNKNOWN', []).append(result)
+            collect_event(event_id, listing)
             print(f'[{count}/{len(selected)}] OK {event_id}', flush=True)
         except NoCommunityData as exc:
             listing_league = canonical_league_code(((listing.get('event_info') or {}).get('league') or {}).get('short')) or 'UNKNOWN'
             print(f'[{count}/{len(selected)}] SKIP {listing_league} {event_id}: {exc}', flush=True)
-        except Exception as exc:
-            errors.append({'event_id': event_id, 'reason': str(exc)})
-            print(f'[{count}/{len(selected)}] ERROR {event_id}: {exc}', file=sys.stderr, flush=True)
+        except TransientSourceError as exc:
+            retry[event_id] = listing
+            print(f'[{count}/{len(selected)}] RETRY LATER {event_id}: {exc}', flush=True)
+            if len(retry) > max(1, len(selected) // 20):
+                raise RuntimeError('Widespread Pikkit event failures. Keeping the previous snapshot.') from exc
         if count < len(selected):
             delay = random.uniform(args.event_delay_min, args.event_delay_max)
             print(f'Waiting {delay:.1f}s before the next event scrape', flush=True)
             time.sleep(delay)
-    if errors:
-        print(f'{len(errors)} event failures; refusing to publish incomplete files. First errors: {json.dumps(errors[:8])}', file=sys.stderr)
-        return 1
+    # Retry the affected events after the rest of the slate, without re-fetching good games.
+    pending = []
+    for event_id, listing in retry.items():
+        time.sleep(random.uniform(args.event_delay_min, args.event_delay_max))
+        try:
+            collect_event(event_id, listing)
+            print(f'RETRY OK {event_id}', flush=True)
+        except NoCommunityData:
+            continue
+        except TransientSourceError:
+            pending.append((event_id, listing))
+    if pending:
+        if len(pending) > 1 or not by_league:
+            raise RuntimeError('Pikkit refresh still incomplete. Keeping the previous snapshot.')
+        event_id, listing = pending[0]
+        prior = prior_event(args.previous, event_id, listing, now)
+        if not prior:
+            raise RuntimeError(f'No recent verified Pikkit fallback for {event_id}. Keeping the previous snapshot.')
+        # The staging step keeps the indexed detail with its original timestamps.
+        print(f"::warning::Pikkit event {event_id} still unavailable. Retaining {prior['captured_at']}.", flush=True)
     if not by_league:
         print('No usable community splits. Keeping the last published snapshot.', file=sys.stderr)
         return 1

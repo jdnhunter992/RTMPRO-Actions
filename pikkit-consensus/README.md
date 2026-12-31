@@ -20,7 +20,9 @@
 ## Safety and operations
 - Only the `PIKKIT_AUTH_TOKEN` Actions secret is used; no Playwright, browser credentials, or npm dependencies.
 - HTTP 401/403 fails the job; the script does not attempt to bypass verification. Retry with delay only for 429, 5xx and transient network errors.
-- Missing community data on an event is treated as a skip. Other event request or parse errors fail the job before publishing, protecting the previous feed. Missing individual markets are `null`, never guessed.
+- Missing community data on an event is treated as a skip. Missing individual markets stay `null`.
+- The workflow restores the existing index and passes its directory to `--previous`. After a transient network or server failure, the collector retries that event after the rest of the slate. If just one event still fails, staging can keep its previous detail and original capture time for up to 36 hours. The league, event ID, start time and any supplied team names must agree.
+- Authentication errors, malformed responses, widespread failures, a missing or invalid fallback, and a run with no fresh games stop publication.
 - Token validity on **GitHub's runner** is not yet tested; successful Mac Terminal access does not guarantee success on GitHub.
 - `all` may include sports other than the ones you use. It is usually better to test selected leagues first. Published data is sourced from **Pikkit community betting**, not sportsbook-wide handle.
 - `data/*.json` is committable; tokens are never written to files.
