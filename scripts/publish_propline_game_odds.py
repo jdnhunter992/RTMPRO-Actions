@@ -108,7 +108,7 @@ def request_json(url, key, timeout=60, retries=2, clocks=None, *, sport, deadlin
 
 
 def fetch_current(provider, key, clocks=None, *, deadline):
-    url = f'{API}/sports/{provider}/odds?' + urlencode({'markets': MARKETS})
+    url = f'{API}/sports/{provider}/odds?' + urlencode({'markets': MARKETS, 'includeLinks': 'true', 'includeBookIds': 'true'})
     body = request_json(url, key, timeout=65, clocks=clocks, sport=provider, deadline=deadline)
     if clocks is not None:
         from cbb_poll import incomplete
@@ -419,6 +419,34 @@ def dedupe_history(rows, commence_time):
     return clean
 
 
+# Keep links on current quotes only. The official selection IDs stay stable
+# across some line moves, so the app rechecks signed point and price on tap.
+SLIP_BOOKS = {'draftkings', 'fanduel', 'betmgm', 'fanatics', 'thescorebet', 'espnbet',
+              'hardrock', 'hardrockbet', 'caesars', 'williamhill_us'}
+SELECTION_FIELDS = {
+    'h2h': {'away': 'awayMl', 'home': 'homeMl'},
+    'spreads': {'away': 'spreadAway', 'home': 'spreadHome'},
+    'totals': {'over': 'totalOver', 'under': 'totalUnder'},
+}
+
+
+def add_book_links(row, book, selected):
+    for key in ('link', 'app_link'):
+        link = book.get(key)
+        if isinstance(link, str) and link.startswith(('https://', 'courtside://')):
+            row[key] = link
+    if row['key'] not in SLIP_BOOKS:
+        return
+    ids = {}
+    for market, fields in SELECTION_FIELDS.items():
+        for quote in selected[market]:
+            outcome_id = quote['outcome'].get('outcome_id')
+            if quote['side'] in fields and outcome_id is not None:
+                ids[fields[quote['side']]] = str(outcome_id)
+    if ids:
+        row['selectionIds'] = ids
+
+
 def book_rows(event):
     result = []
     for book in event.get('bookmakers') or []:
@@ -431,6 +459,7 @@ def book_rows(event):
             'last_update': book.get('last_update'),
         }
         selected = selected_book_markets(book, event)
+        add_book_links(row, book, selected)
         for c in selected['h2h']:
             if c['side'] == 'away': row['awayML'] = c['price']
             if c['side'] == 'home': row['homeML'] = c['price']

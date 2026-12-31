@@ -1,0 +1,2020 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RTM NFL scoring inputs, 2026 season",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "rtm.nfl.inputs.v1"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/batch"
+      },
+      "minItems": 0,
+      "maxItems": 5
+    },
+    "slate": {
+      "$ref": "#/$defs/slate"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema",
+    "generatedAt",
+    "slate"
+  ],
+  "$defs": {
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "games": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "missed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "draftPick": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "priorKey": {
+          "type": "integer",
+          "minimum": 190001,
+          "maximum": 202621
+        },
+        "share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "peak": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "touches": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "yards": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "efficiency": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "rush": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "stops": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "picks": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "special": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "games"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "games": {
+                "minimum": 1
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "share",
+              "peak",
+              "priorKey"
+            ]
+          }
+        }
+      ]
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "enum": [
+            "Out",
+            "Doubtful",
+            "Questionable",
+            "Probable",
+            "Practice only",
+            "IR",
+            "PUP"
+          ]
+        },
+        "practice": {
+          "enum": [
+            "DNP",
+            "Limited",
+            "Full",
+            "Unknown"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "status"
+      ]
+    },
+    "blocked": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "enum": [
+            "Out",
+            "Doubtful",
+            "IR",
+            "PUP"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "status"
+      ]
+    },
+    "player": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "alternateName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "position": {
+          "enum": [
+            "QB",
+            "T",
+            "OT",
+            "LT",
+            "RT",
+            "G",
+            "C",
+            "OG",
+            "LG",
+            "RG",
+            "OL",
+            "WR",
+            "TE",
+            "RB",
+            "FB",
+            "HB",
+            "DE",
+            "OLB",
+            "EDGE",
+            "DT",
+            "DL",
+            "NT",
+            "LB",
+            "ILB",
+            "MLB",
+            "CB",
+            "FS",
+            "SS",
+            "DB",
+            "S",
+            "K",
+            "P",
+            "LS",
+            "KR",
+            "PR"
+          ]
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "yahooId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "report": {
+          "$ref": "#/$defs/report"
+        },
+        "blocked": {
+          "$ref": "#/$defs/blocked"
+        }
+      },
+      "required": [
+        "id",
+        "position"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "position": {
+                "const": "QB"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "report"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "blocked"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "update": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "source": {
+          "enum": [
+            "club",
+            "league",
+            "inactive",
+            "reporter",
+            "rotowire",
+            "yahoo"
+          ]
+        },
+        "status": {
+          "enum": [
+            "INACTIVE",
+            "EMERGENCY_QB",
+            "OUT",
+            "DOUBTFUL",
+            "DNP",
+            "LIMITED",
+            "FULL",
+            "ACTIVE",
+            "EXPECTED_PLAY",
+            "EXPECTED_OUT",
+            "START",
+            "QUESTIONABLE"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "posted": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "practice": {
+          "enum": [
+            "DNP",
+            "Limited",
+            "Full",
+            "Unknown"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "status",
+        "at"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "inactive"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "INACTIVE",
+                  "EMERGENCY_QB"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "enum": [
+                  "rotowire",
+                  "yahoo"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "QUESTIONABLE",
+                  "DOUBTFUL",
+                  "OUT"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "side": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "team": {
+          "enum": [
+            "BUF",
+            "MIA",
+            "NE",
+            "NYJ",
+            "BAL",
+            "CIN",
+            "CLE",
+            "PIT",
+            "HOU",
+            "IND",
+            "JAX",
+            "TEN",
+            "DEN",
+            "KC",
+            "LV",
+            "LAC",
+            "DAL",
+            "NYG",
+            "PHI",
+            "WAS",
+            "CHI",
+            "DET",
+            "GB",
+            "MIN",
+            "ATL",
+            "CAR",
+            "NO",
+            "TB",
+            "ARI",
+            "LA",
+            "SF",
+            "SEA",
+            "LAR",
+            "WSH",
+            "WFT",
+            "WSF",
+            "WDC",
+            "ARZ",
+            "JAC",
+            "OAK",
+            "SD",
+            "STL",
+            "BLT",
+            "CLV",
+            "GNB",
+            "KAN",
+            "SFO",
+            "TAM"
+          ]
+        },
+        "rest": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400
+        },
+        "coach": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "listedQb": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "baseDepth": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 250
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "depthAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "roster": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/player"
+          },
+          "minItems": 0
+        },
+        "reportsKnown": {
+          "type": "boolean"
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/update"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "team",
+        "rest",
+        "coach",
+        "roster"
+      ]
+    },
+    "weather": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "forecast": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windMph": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 350
+            },
+            "tempF": {
+              "type": "number",
+              "minimum": -200,
+              "maximum": 350
+            },
+            "precip": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "category": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5
+            }
+          },
+          "required": []
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windMph": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 350
+            },
+            "tempF": {
+              "type": "number",
+              "minimum": -200,
+              "maximum": 350
+            },
+            "peakMph": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 350
+            },
+            "wet": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "visibilityMi": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 350
+            }
+          },
+          "required": []
+        }
+      },
+      "required": [
+        "at"
+      ]
+    },
+    "game": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "kickoff": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "asOf": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "enum": [
+            "REG",
+            "WC",
+            "DIV",
+            "CON",
+            "SB"
+          ]
+        },
+        "neutral": {
+          "type": "boolean"
+        },
+        "stadium": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "divisional": {
+          "type": "boolean"
+        },
+        "weather": {
+          "$ref": "#/$defs/weather"
+        },
+        "home": {
+          "$ref": "#/$defs/side"
+        },
+        "away": {
+          "$ref": "#/$defs/side"
+        }
+      },
+      "required": [
+        "id",
+        "kickoff",
+        "asOf",
+        "type",
+        "neutral",
+        "stadium",
+        "divisional",
+        "home",
+        "away"
+      ]
+    },
+    "slate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "season": {
+          "const": 2026
+        },
+        "week": {
+          "type": "integer",
+          "minimum": 17,
+          "maximum": 22
+        },
+        "games": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/game"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "schedule": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "BUF",
+                "MIA",
+                "NE",
+                "NYJ",
+                "BAL",
+                "CIN",
+                "CLE",
+                "PIT",
+                "HOU",
+                "IND",
+                "JAX",
+                "TEN",
+                "DEN",
+                "KC",
+                "LV",
+                "LAC",
+                "DAL",
+                "NYG",
+                "PHI",
+                "WAS",
+                "CHI",
+                "DET",
+                "GB",
+                "MIN",
+                "ATL",
+                "CAR",
+                "NO",
+                "TB",
+                "ARI",
+                "LA",
+                "SF",
+                "SEA",
+                "LAR",
+                "WSH",
+                "WFT",
+                "WSF",
+                "WDC",
+                "ARZ",
+                "JAC",
+                "OAK",
+                "SD",
+                "STL",
+                "BLT",
+                "CLV",
+                "GNB",
+                "KAN",
+                "SFO",
+                "TAM"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "version",
+        "season",
+        "week",
+        "games"
+      ]
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "epa": {
+          "type": "number",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "stable": {
+          "type": "number",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "early": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "late_success": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rush_yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_epa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rush_epa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_success": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rush_success": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_stable": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rush_stable": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completion": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpoe": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sack": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hit": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "giveaways": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_rate": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explosive": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shotgun": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hurry": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pace": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "red_zone": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "distance": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drives": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "per_drive": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drive_yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ppd": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range_rate": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kick_epa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "series_rate": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xnet": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firsts": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reach": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "three": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "longdrv": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "td_freq": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "neutral_td": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drives10": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drives25": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opponent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clock_drive": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fair": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "e_pass": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "e_run": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "early_fair": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trunc": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass1d": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scram": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_fair": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fumbles": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "punt_yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "punt_value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fg_value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fg_len": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ko_value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pen_lost": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pen_gained": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "false_start": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holding": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offside": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dpi": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "penalty_epa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "epa",
+        "stable",
+        "early",
+        "success",
+        "late_success",
+        "first",
+        "yards",
+        "pass_yards",
+        "rush_yards",
+        "pass_epa",
+        "rush_epa",
+        "pass_success",
+        "rush_success",
+        "pass_stable",
+        "rush_stable",
+        "completion",
+        "cpoe",
+        "depth",
+        "sack",
+        "hit",
+        "giveaways",
+        "pass_rate",
+        "explosive",
+        "shotgun",
+        "hurry",
+        "pace",
+        "red_zone",
+        "distance",
+        "start",
+        "drives",
+        "per_drive",
+        "drive_yards",
+        "ppd",
+        "range_rate",
+        "kick_epa",
+        "series_rate",
+        "xnet",
+        "firsts",
+        "reach",
+        "three",
+        "longdrv",
+        "td_freq",
+        "neutral_td",
+        "drives10",
+        "drives25",
+        "opponent",
+        "clock_drive",
+        "fair",
+        "e_pass",
+        "e_run",
+        "early_fair",
+        "trunc",
+        "pass1d",
+        "scram",
+        "pass_fair",
+        "fumbles",
+        "progress",
+        "punt_yards",
+        "punt_value",
+        "fg_value",
+        "fg_len",
+        "ko_value",
+        "pen_lost",
+        "pen_gained",
+        "false_start",
+        "holding",
+        "offside",
+        "dpi",
+        "penalty_epa"
+      ]
+    },
+    "passer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "dropbacks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 150
+        },
+        "epa": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stable": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yards": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpoe": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sack": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "picks": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completion": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scramble": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hits": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggressiveness": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ngs_cpoe": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "dropbacks",
+        "epa",
+        "stable",
+        "success",
+        "yards",
+        "cpoe",
+        "sack",
+        "picks",
+        "completion",
+        "scramble",
+        "hits",
+        "depth",
+        "release",
+        "aggressiveness",
+        "ngs_cpoe"
+      ]
+    },
+    "done": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "team": {
+          "enum": [
+            "BUF",
+            "MIA",
+            "NE",
+            "NYJ",
+            "BAL",
+            "CIN",
+            "CLE",
+            "PIT",
+            "HOU",
+            "IND",
+            "JAX",
+            "TEN",
+            "DEN",
+            "KC",
+            "LV",
+            "LAC",
+            "DAL",
+            "NYG",
+            "PHI",
+            "WAS",
+            "CHI",
+            "DET",
+            "GB",
+            "MIN",
+            "ATL",
+            "CAR",
+            "NO",
+            "TB",
+            "ARI",
+            "LA",
+            "SF",
+            "SEA",
+            "LAR",
+            "WSH",
+            "WFT",
+            "WSF",
+            "WDC",
+            "ARZ",
+            "JAC",
+            "OAK",
+            "SD",
+            "STL",
+            "BLT",
+            "CLV",
+            "GNB",
+            "KAN",
+            "SFO",
+            "TAM"
+          ]
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "qb": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "stats": {
+          "$ref": "#/$defs/stats"
+        },
+        "passers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/passer"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "team",
+        "score",
+        "qb",
+        "stats",
+        "passers"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "home": {
+          "$ref": "#/$defs/done"
+        },
+        "away": {
+          "$ref": "#/$defs/done"
+        },
+        "closingHomeMargin": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closingTotal": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 150
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "home",
+        "away"
+      ]
+    },
+    "finals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "season": {
+          "const": 2026
+        },
+        "week": {
+          "type": "integer",
+          "minimum": 17,
+          "maximum": 22
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "games": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/result"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "version",
+        "season",
+        "week",
+        "completedAt",
+        "games"
+      ]
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pregame": {
+          "$ref": "#/$defs/slate"
+        },
+        "finals": {
+          "$ref": "#/$defs/finals"
+        }
+      },
+      "required": [
+        "pregame",
+        "finals"
+      ]
+    }
+  }
+}

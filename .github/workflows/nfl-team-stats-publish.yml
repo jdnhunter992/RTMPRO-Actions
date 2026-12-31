@@ -40,7 +40,28 @@ jobs:
           STATRANKINGS_COOKIE: ${{ secrets.STATRANKINGS_COOKIE }}
         run: deno run --allow-net --allow-env --allow-read --allow-write action/scripts/refresh_nfl_team_stats_github.ts
 
+      - name: Prepare NFL model inputs
+        id: model_inputs
+        # A provider outage must not discard the restored inputs or block other team stats.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          inputs=action/scripts/nfl_score_inputs
+          python -m pip install -r "$inputs/requirements.txt"
+          python -m unittest discover -s "$inputs/tests"
+          python "$inputs/build_inputs.py" \
+            --download --official --weather \
+            --cache "$RUNNER_TEMP/nfl-input-cache" \
+            --supplement "$inputs/announcements-17.json" \
+            --output-root data
+
       - name: Publish nfl-team-stats-data Git snapshot
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/snapshot_git.py publish --branch 'nfl-team-stats-data' --path 'nfl-team-stats'
+
+      - name: Report a missing NFL input refresh
+        if: steps.model_inputs.outcome == 'failure'
+        run: |
+          echo "::error::NFL team stats published but the model input refresh failed. Check Prepare NFL model inputs."
+          exit 1

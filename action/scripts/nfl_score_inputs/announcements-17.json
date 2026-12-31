@@ -1,0 +1,55 @@
+{
+  "updates": [
+    {
+      "gameId": "2026_17_BUF_MIA",
+      "team": "MIA",
+      "id": "00-0038128",
+      "at": "2026-12-30T17:30:41.075020+00:00",
+      "posted": "2026-12-29T21:05:02.880000+00:00",
+      "status": "OUT",
+      "source": "league",
+      "url": "https://www.nfl.com/news/nfl-injury-updates-latest-league-news-from-tuesday-dec-29"
+    },
+    {
+      "gameId": "2026_17_NO_ATL",
+      "team": "NO",
+      "id": "00-0040743",
+      "at": "2026-12-30T17:30:46.305624+00:00",
+      "posted": "2026-12-28T15:47:56.960000+00:00",
+      "status": "OUT",
+      "source": "league",
+      "url": "https://www.nfl.com/news/nfl-news-roundup-latest-league-updates-from-monday-dec-28"
+    },
+    {
+      "gameId": "2026_17_NYG_DAL",
+      "team": "NYG",
+      "id": "00-0031503",
+      "at": "2026-12-30T17:30:41.075020+00:00",
+      "posted": "2026-12-29T21:05:02.880000+00:00",
+      "status": "START",
+      "source": "league",
+      "url": "https://www.nfl.com/news/nfl-injury-updates-latest-league-news-from-tuesday-dec-29"
+    },
+    {
+      "gameId": "2026_17_NYG_DAL",
+      "team": "NYG",
+      "id": "00-0039923",
+      "at": "2026-12-30T17:30:42.030173+00:00",
+      "posted": "2026-12-29T16:45:08.694000+00:00",
+      "status": "OUT",
+      "source": "league",
+      "url": "https://www.nfl.com/news/nfl-network-giants-qb-j-j-mccarthy-suffered-broken-thumb-in-loss-to-lions"
+    },
+    {
+      "gameId": "2026_17_PIT_TEN",
+      "team": "PIT",
+      "id": "00-0041565",
+      "at": "2026-12-30T17:30:47.290353+00:00",
+      "posted": "2026-12-27T22:12:59.714000+00:00",
+      "status": "START",
+      "source": "league",
+      "url": "https://www.nfl.com/news/steelers-to-start-qb-drew-allar-in-week-17-vs-titans"
+    }
+  ],
+  "weather": {}
+}

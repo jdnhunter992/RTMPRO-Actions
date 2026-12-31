@@ -1,13 +1,42 @@
 import sys
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from publish_propline_game_odds import board_card, publish_daily_boards, read_json, write_json
+from publish_propline_game_odds import book_rows, fetch_current, board_card, publish_daily_boards, read_json, write_json
 
 
 class DailyBoardTest(unittest.TestCase):
+    def test_bulk_request_includes_book_ids_and_selection_links(self):
+        with patch('publish_propline_game_odds.request_json', return_value=[]) as request:
+            self.assertEqual(fetch_current('basketball_nba', 'key', deadline=100), [])
+        params = parse_qs(urlparse(request.call_args.args[0]).query)
+        self.assertEqual(params['includeBookIds'], ['true'])
+        self.assertEqual(params['includeLinks'], ['true'])
+
+    def test_only_current_side_and_market_get_their_selection_id(self):
+        link = 'https://sportsbook.fanduel.com/event/123'
+        event = {'id': '1', 'away_team': 'Team A', 'home_team': 'Team B', 'bookmakers': [
+            {'key': 'fanduel', 'link': link, 'markets': [
+                {'key': 'spreads', 'outcomes': [
+                    {'name': 'Team A', 'point': -5, 'price': -110, 'outcome_id': 123},
+                    {'name': 'Team B', 'point': 5, 'price': -112, 'outcome_id': '456'},
+                ]},
+                {'key': 'totals', 'outcomes': [
+                    {'name': 'Over', 'point': 225.5, 'price': -111, 'outcome_id': '789'},
+                    {'name': 'Under', 'point': 225.5, 'price': -109, 'outcome_id': '987'},
+                ]},
+            ]},
+        ]}
+        row, = book_rows(event)
+        self.assertEqual(row['link'], link)
+        self.assertEqual(row['selectionIds'], {
+            'spreadAway': '123', 'spreadHome': '456', 'totalOver': '789', 'totalUnder': '987',
+        })
+
     def test_board_matches_history_without_republishing_history(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

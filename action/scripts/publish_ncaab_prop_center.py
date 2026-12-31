@@ -774,16 +774,18 @@ def build_profiles(team_rows, player_rows, position):
     return profiles
 
 
-def build_team_profiles(team_rows):
+def build_team_profiles(team_rows, *, supplemental=False):
     """Materialize team offense/defense splits so game detail reads published JSON."""
-    by_game = defaultdict(list)
     by_team = defaultdict(list)
     for row in team_rows:
-        game_id = text(row.get('game_id'))
-        team = abbr(row.get('team_abbreviation'))
-        if game_id:
-            by_game[game_id].append(row)
-        if team and text(row.get('team_id')) in DIVISION_ONE_TEAM_IDS and iso_date(row.get('game_date')):
+        team_id = text(row.get('team_id'))
+        if (team_id in DIVISION_ONE_TEAM_IDS) == supplemental:
+            continue
+        team = team_id if supplemental else abbr(row.get('team_abbreviation'))
+        if supplemental and (not team_id.isdigit() or num(row.get('team_score')) is None
+                             or num(row.get('opponent_team_score')) is None):
+            continue
+        if team and iso_date(row.get('game_date')):
             by_team[team].append(row)
     pair_map = make_pair_map(team_rows)
     frames = ('all', 'l3', 'l5', 'l10', 'l15', 'home', 'away')
@@ -791,6 +793,8 @@ def build_team_profiles(team_rows):
 
     def field_total(rows, *aliases):
         observed = [num(first(row, *aliases)) for row in rows]
+        if supplemental and None in observed:
+            return None  # A missing category is not a zero.
         observed = [value for value in observed if value is not None]
         return sum(observed) if observed else None
 
@@ -800,6 +804,12 @@ def build_team_profiles(team_rows):
         return rounded(numerator / denominator, 6)
 
     def estimate_possessions(team, opponent):
+        if supplemental:
+            required = ('field_goals_attempted', 'free_throws_attempted', 'offensive_rebounds', 'turnovers')
+            if any(num(team.get(key)) is None for key in required):
+                return None
+            if opponent and any(num(opponent.get(key)) is None for key in required):
+                opponent = None
         fga = num(first(team, 'field_goals_attempted')) or 0
         fgm = num(first(team, 'field_goals_made')) or 0
         fta = num(first(team, 'free_throws_attempted')) or 0
@@ -865,7 +875,7 @@ def build_team_profiles(team_rows):
             opp_tov = field_total(opponent_rows, 'turnovers', 'total_turnovers', 'team_turnovers')
             poss_values = [estimate_possessions(row, opponent) for row, opponent in game_pairs]
             poss_values = [value for value in poss_values if value and value > 0]
-            poss_total = sum(poss_values) if poss_values else None
+            poss_total = sum(poss_values) if poss_values and (not supplemental or len(poss_values) == gp) else None
             opp_gp = len(opponent_rows)
 
             def per_game(total, games=gp):
@@ -935,6 +945,8 @@ def build_team_profiles(team_rows):
             })
             team_frames[frame] = {'games': len(sample), 'values': values, 'ranks': {}, 'rankTeamCounts': {}}
         profiles[team] = team_frames
+    if supplemental:
+        return profiles
     lower_metrics = {
         'turnovers', 'turnoverPct', 'pointsAllowedPerGame', 'defensiveRating', 'opponentFieldGoalPct',
         'opponentTwoPointPct', 'opponentThreePointPct', 'opponentThreePointAttemptRate',
@@ -953,6 +965,43 @@ def build_team_profiles(team_rows):
                 profiles[team][frame]['ranks'][metric] = rank
                 profiles[team][frame]['rankTeamCounts'][metric] = len(ordered)
     return profiles
+
+
+def build_supplemental_teams(team_rows, season, school_rows):
+    """Keep supplemental opponents and their samples separate from D-I ranking/model data."""
+    coverage = {team_id: rows for team_id, rows in school_rows.items() if rows}
+    # A school's season can include opponents absent from the ESPN release.
+    # Replace overlapping games by date. Keep any ESPN-only final results.
+    covered = {(team_id, row['game_date']) for team_id, rows in coverage.items()
+               for row in rows if row['team_id'] == team_id}
+    combined = [row for row in team_rows if (text(row.get('team_id')), iso_date(row.get('game_date'))) not in covered]
+    for rows in coverage.values():
+        combined.extend(rows)
+    profiles = build_team_profiles(combined, supplemental=True)
+    for team_id, rows in coverage.items():
+        if team_id in profiles:
+            profiles[team_id]['schoolResults'] = [
+                {'date': row['game_date'], 'opponent': row['opponent_team_display_name'],
+                 'score': row['team_score'], 'allowed': row['opponent_team_score'], 'venue': row['team_home_away']}
+                for row in rows if row['team_id'] == team_id
+            ]
+    return profiles
+
+
+def publish_supplemental_teams(root, season, profiles):
+    # Keep these small files out of the main manifest and every D-I page load.
+    directory = root / 'supplemental' / str(season)
+    counts = {}
+    for team_id, profile in profiles.items():
+        if not team_id.isdigit() or not profile['all']['games']:
+            continue
+        counts[team_id] = profile['all']['games']
+        write_json(directory / f'{team_id}.json', {'season': season, 'teamId': team_id, 'profile': profile})
+    for old in directory.glob('*.json'):
+        if old.stem.isdigit() and old.stem not in counts:
+            old.unlink()
+    print(f'Published {len(counts)} supplemental team profiles for {season}', flush=True)
+    return counts
 
 
 def build_team_directory(team_rows):
@@ -1137,7 +1186,12 @@ def build_season(season, generated_at, required=True):
     if required and not profiles:
         raise RuntimeError(f'No regular-season NCAAB player profiles were built for required season {season}')
     print(f'Built {len(normalized_by_id)} player files and {len(profiles)} regular-season player profiles for {season}',flush=True)
-    team_profiles = build_team_profiles([row for row in all_team_rows if season_type(row) == 2])
+    from ncaab_school_stats import fetch_school_rows
+    regular_rows = [row for row in all_team_rows if season_type(row) == 2]
+    team_profiles = build_team_profiles(regular_rows)
+    school_rows = fetch_school_rows(season, DIVISION_ONE_TEAM_IDS, request_bytes)
+    supplemental = build_supplemental_teams(regular_rows, season, school_rows)
+    supplemental_counts = publish_supplemental_teams(OUTPUT_DIR / 'ncaab-prop-center' / 'v1', season, supplemental)
     team_directory, team_aliases = build_team_directory(team_rows)
     # Bart Torvik is an optional enrichment. Its endpoint can return HTTP 403
     # from GitHub Actions, and the SportsDataverse box-score dataset already
@@ -1161,7 +1215,7 @@ def build_season(season, generated_at, required=True):
                 'SportsDataverse player profiles; continuing without the optional enrichment',
                 flush=True,
             )
-    return {'season':season,'profiles':profiles,'teamProfiles':team_profiles,'teamDirectory':team_directory,'teamAliases':team_aliases,'opponentLatest':opponent_latest,'playerLookup':player_lookup,'opponentProfilesByPosition':profile_by_position,'shootingZonesByPlayer':shooting_zones_by_player,'shootingZoneDefense':shooting_zone_defense,'teamCount':len({abbr(r.get("team_abbreviation")) for r in team_rows if abbr(r.get("team_abbreviation")) in TEAM_ABBRS})}
+    return {'season':season,'profiles':profiles,'teamProfiles':team_profiles,'supplementalCounts':supplemental_counts,'teamDirectory':team_directory,'teamAliases':team_aliases,'opponentLatest':opponent_latest,'playerLookup':player_lookup,'opponentProfilesByPosition':profile_by_position,'shootingZonesByPlayer':shooting_zones_by_player,'shootingZoneDefense':shooting_zone_defense,'teamCount':len({abbr(r.get("team_abbreviation")) for r in team_rows if abbr(r.get("team_abbreviation")) in TEAM_ABBRS})}
 
 
 def build_teammate_directory(games):
@@ -1245,6 +1299,10 @@ def prune_old_season_files(root, retained_seasons, player_lookup):
                     if relative not in referenced:
                         player_file.unlink()
 
+    for season_dir in (root / 'supplemental').glob('*'):
+        if season_dir.is_dir() and season_dir.name.isdigit() and season_dir.name not in retained:
+            shutil.rmtree(season_dir)
+
     zones_root = root / 'shooting-zones'
     if zones_root.exists():
         for zone_file in zones_root.glob('*.json.gz'):
@@ -1307,6 +1365,7 @@ def main():
         'source':'sportsdataverse-espn-ncaab-player-and-team-boxscores','playerLookup':lookup,
         'opponentProfilesBySeason':{str(item['season']):item['opponentProfilesByPosition'] for item in seasons},
         'teamProfilesBySeason':{str(item['season']):item['teamProfiles'] for item in seasons},
+        'supplementalTeamsBySeason':{str(item['season']):item['supplementalCounts'] for item in seasons},
         'shootingZonePathsBySeason':shooting_zone_paths,
         'playerProfiles':player_profiles,
         'teamDirectory':team_directory,'teamAliases':team_aliases,
