@@ -690,10 +690,16 @@ def market_quote_rows(player):
   } for row in rows if isinstance(row,dict)]
  return output
 
+# The board compares live and opening odds. Keep history, closing metadata
+# and opening age in the detailed player files only. Repeating them across
+# hundreds of thousands of quotes can push a single board past 95 MiB.
+DETAIL_ONLY_FIELDS=frozenset({
+ 'history','opening_age_seconds','closing_line','closing_price','closing_at','closing_is_final',
+})
+
 def board_quote_rows(quotes):
- # Full per-prop history is stored in each player's detailed odds file. Keep
- # the shared sport board compact; it is read for many players at once.
- return [{key:value for key,value in row.items() if key!='history'} for row in (quotes or []) if isinstance(row,dict)]
+ return [{key:value for key,value in row.items() if key not in DETAIL_ONLY_FIELDS}
+         for row in (quotes or []) if isinstance(row,dict)]
 
 def american_best(rows):
  candidates=[]
