@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-02T15:31:52Z",
+  "publisher": "Sharp Tracker",
+  "source_provider": "Juice Reel",
+  "overall_health": "warning",
+  "sports": {
+    "nfl": {
+      "file": "nfl.json",
+      "event_count": 15,
+      "matched_event_count": 15,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 15,
+      "available_markets": 45,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 15,
+        "spread:available": 15,
+        "total:available": 15
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./nfl.json"
+    },
+    "cfb": {
+      "file": "cfb.json",
+      "event_count": 5,
+      "matched_event_count": 5,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 5,
+      "available_markets": 15,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 5,
+        "spread:available": 5,
+        "total:available": 5
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./cfb.json"
+    },
+    "ncaab": {
+      "file": "ncaab.json",
+      "event_count": 163,
+      "matched_event_count": 155,
+      "unmatched_event_count": 8,
+      "events_with_available_data": 134,
+      "available_markets": 280,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 76,
+        "moneyline:insufficient_data": 79,
+        "moneyline:unmatched_event": 8,
+        "spread:available": 73,
+        "spread:insufficient_data": 82,
+        "spread:unmatched_event": 8,
+        "total:available": 131,
+        "total:insufficient_data": 24,
+        "total:unmatched_event": 8
+      },
+      "coverage_pct": 95.09,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./ncaab.json"
+    },
+    "nhl": {
+      "file": "nhl.json",
+      "event_count": 19,
+      "matched_event_count": 19,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 15,
+      "available_markets": 43,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 14,
+        "moneyline:insufficient_data": 5,
+        "spread:available": 15,
+        "spread:insufficient_data": 4,
+        "total:available": 14,
+        "total:insufficient_data": 5
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./nhl.json"
+    },
+    "mlb": {
+      "file": "mlb.json",
+      "event_count": 0,
+      "matched_event_count": 0,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 0,
+      "available_markets": 0,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {},
+      "coverage_pct": 0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./mlb.json"
+    },
+    "wnba": {
+      "file": "wnba.json",
+      "event_count": 0,
+      "matched_event_count": 0,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 0,
+      "available_markets": 0,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {},
+      "coverage_pct": 0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./wnba.json"
+    },
+    "nba": {
+      "file": "nba.json",
+      "event_count": 18,
+      "matched_event_count": 18,
+      "unmatched_event_count": 0,
+      "events_with_available_data": 18,
+      "available_markets": 38,
+      "stale_markets": 0,
+      "failed_requests": 0,
+      "market_status_counts": {
+        "moneyline:available": 18,
+        "spread:available": 10,
+        "spread:insufficient_data": 5,
+        "spread:not_available": 3,
+        "total:available": 10,
+        "total:insufficient_data": 5,
+        "total:not_available": 3
+      },
+      "coverage_pct": 100.0,
+      "refreshed_at": "2027-01-02T15:31:52Z",
+      "relative_path": "./nba.json"
+    }
+  },
+  "diagnostic_count": 8
+}

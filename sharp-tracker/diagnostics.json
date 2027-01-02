@@ -1,0 +1,13 @@
+{
+  "generated_at": "2027-01-02T15:31:52Z",
+  "issues": [
+    "unmatched: sport=ncaab event_id=1134458 away=West Virginia home=Kansas City",
+    "unmatched: sport=ncaab event_id=1126051 away=Evansville home=Northern Iowa",
+    "unmatched: sport=ncaab event_id=1126244 away=Florida International home=Sam Houston",
+    "unmatched: sport=ncaab event_id=1126552 away=Texas A&M-Corpus Christi home=UT Rio Grande Valley",
+    "unmatched: sport=ncaab event_id=1126558 away=Nicholls St. home=East Texas A&M",
+    "unmatched: sport=ncaab event_id=1126719 away=Lamar home=McNeese",
+    "unmatched: sport=ncaab event_id=1126762 away=UC San Diego home=Long Beach St.",
+    "unmatched: sport=ncaab event_id=1127984 away=Quinnipiac home=Merrimack"
+  ]
+}
